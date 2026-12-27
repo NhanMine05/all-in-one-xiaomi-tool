@@ -8,9 +8,10 @@ Xiaomi Recovery ROM codename lookup and 1-click handoff to Quick Flash & Vendor 
 
 from __future__ import annotations
 
+from collections import Counter
 from multiprocessing import cpu_count
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import (
@@ -37,6 +38,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -44,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.cloud_extractor import (
+    CANONICAL_REGIONS,
     CloudExtractSummary,
     CloudExtractWorker,
     CloudInspectWorker,
@@ -56,20 +59,25 @@ from core.cloud_extractor import (
 from core.device_manager import DeviceStateStore
 from core.i18n import I18nManager
 from core.models import format_bytes, get_app_root
-from ui.icons import svg_icon, svg_pixmap
 from ui.theme import TOKENS as T
 from ui.widgets import (
     AlertBanner,
     CheckableHeaderView,
     LogConsole,
     StatusPill,
+    set_themed_icon,
+    set_themed_pixmap,
     escape_btn_text,
     set_dynamic_prop,
 )
 
 
 class XiaomiRomLookupDialog(QDialog):
-    """Modal dialog to search Xiaomi Recovery ROM CDN links by codename (e.g. myron, fuxi, houji)."""
+    """Modal dialog to search Xiaomi Recovery ROM CDN links by codename (e.g. songyuan, myron, fuxi)."""
+
+    _PAGE_TABLE = 0
+    _PAGE_EMPTY = 1
+    _PAGE_LOADING = 2
 
     def __init__(
         self,
@@ -83,10 +91,15 @@ class XiaomiRomLookupDialog(QDialog):
         self._entries: List[RomLookupEntry] = []
         self._filtered_entries: List[RomLookupEntry] = []
         self._worker: Optional[RomLookupWorker] = None
+        self._has_searched: bool = False
+        self._last_query: str = ""
+        self._last_error: str = ""
+        self._empty_primary_action = None
+        self._empty_secondary_action = None
 
         self.setModal(True)
-        self.resize(920, 520)
-        self.setMinimumSize(760, 420)
+        self.resize(1040, 580)
+        self.setMinimumSize(860, 460)
         self.setWindowTitle(i18n.t("cloud.lookup_title"))
 
         root = QVBoxLayout(self)
@@ -101,7 +114,7 @@ class XiaomiRomLookupDialog(QDialog):
         top_lay.setSpacing(8)
 
         ic = QLabel()
-        ic.setPixmap(svg_pixmap("search", T.accent, size=16))
+        set_themed_pixmap(ic, "search", "accent", size=16)
         top_lay.addWidget(ic)
 
         lbl = QLabel(i18n.t("cloud.lookup_prompt"))
@@ -110,21 +123,33 @@ class XiaomiRomLookupDialog(QDialog):
 
         self._query_input = QLineEdit(initial_codename)
         self._query_input.setProperty("mono", True)
+        self._query_input.setMinimumWidth(200)
         self._query_input.setPlaceholderText(i18n.t("cloud.lookup_placeholder"))
         self._query_input.returnPressed.connect(self.start_lookup)
         top_lay.addWidget(self._query_input, 1)
 
         self._region_combo = QComboBox()
+        self._region_combo.setMinimumWidth(135)
+        self._region_combo.setMaximumWidth(160)
         self._region_combo.addItem(i18n.t("cloud.lookup_all_regions"), "")
-        for reg in ("China", "Global", "EEA", "Taiwan", "India", "Indonesia", "Russia"):
+        for reg in CANONICAL_REGIONS:
             self._region_combo.addItem(reg, reg)
         self._region_combo.currentIndexChanged.connect(self._apply_region_filter)
         top_lay.addWidget(self._region_combo)
 
+        self._source_combo = QComboBox()
+        self._source_combo.setMinimumWidth(140)
+        self._source_combo.setMaximumWidth(168)
+        self._source_combo.addItem(i18n.t("cloud.lookup_all_sources"), "")
+        for src in ("hyperos.fans", "xiaomirom.com", "XiaomiFirmwareUpdater"):
+            self._source_combo.addItem(src, src)
+        self._source_combo.currentIndexChanged.connect(self._apply_region_filter)
+        top_lay.addWidget(self._source_combo)
+
         self._search_btn = QPushButton(escape_btn_text(i18n.t("cloud.lookup_search_btn")))
         self._search_btn.setProperty("variant", "primary")
         self._search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._search_btn.setIcon(svg_icon("search", T.accent_on, size=14))
+        set_themed_icon(self._search_btn, "search", "accent_on", size=14)
         self._search_btn.clicked.connect(self.start_lookup)
         top_lay.addWidget(self._search_btn)
 
@@ -133,18 +158,24 @@ class XiaomiRomLookupDialog(QDialog):
         # Status line
         self._status_lbl = QLabel(i18n.t("cloud.lookup_hint"))
         self._status_lbl.setProperty("role", "secondary")
+        self._status_lbl.setWordWrap(True)
         root.addWidget(self._status_lbl)
 
-        # Results table
-        self._table = QTableWidget(0, 4)
+        # Stacked content area: Results Table | Empty/Recovery Card | Loading Card
+        self._content_stack = QStackedWidget()
+
+        # Page 0: Results table
+        self._table = QTableWidget(0, 5)
         self._table.setAlternatingRowColors(True)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.verticalHeader().setVisible(False)
+        self._table.verticalHeader().setDefaultSectionSize(34)
         self._table.setHorizontalHeaderLabels(
             [
                 i18n.t("cloud.lookup_col_region"),
+                i18n.t("cloud.lookup_col_source"),
                 i18n.t("cloud.lookup_col_version"),
                 i18n.t("cloud.lookup_col_android"),
                 i18n.t("cloud.lookup_col_file"),
@@ -154,9 +185,100 @@ class XiaomiRomLookupDialog(QDialog):
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self._table.itemDoubleClicked.connect(lambda _it: self._confirm_choice())
-        root.addWidget(self._table, 1)
+        self._content_stack.addWidget(self._table)
+
+        # Page 1: Centered empty / idle / region-mismatch / error card
+        self._empty_card = QFrame()
+        self._empty_card.setProperty("panel", True)
+        empty_outer = QVBoxLayout(self._empty_card)
+        empty_outer.setContentsMargins(72, 28, 72, 28)
+        empty_outer.setSpacing(12)
+        empty_outer.addStretch(1)
+
+        self._empty_icon = QLabel()
+        self._empty_icon.setFixedSize(52, 52)
+        self._empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_icon.setProperty("iconBadge", "accent")
+        set_themed_pixmap(self._empty_icon, "search", "accent", size=24)
+        empty_outer.addWidget(self._empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self._empty_title_lbl = QLabel()
+        self._empty_title_lbl.setProperty("role", "sectionTitle")
+        self._empty_title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_title_lbl.setWordWrap(True)
+        empty_outer.addWidget(self._empty_title_lbl)
+
+        self._empty_desc_lbl = QLabel()
+        self._empty_desc_lbl.setProperty("role", "secondary")
+        self._empty_desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_desc_lbl.setWordWrap(True)
+        empty_outer.addWidget(self._empty_desc_lbl)
+
+        self._chips_container = QWidget()
+        self._chips_container.setStyleSheet("background: transparent;")
+        self._chips_layout = QHBoxLayout(self._chips_container)
+        self._chips_layout.setContentsMargins(0, 4, 0, 2)
+        self._chips_layout.setSpacing(8)
+        self._chips_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_outer.addWidget(self._chips_container, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        empty_btn_row = QHBoxLayout()
+        empty_btn_row.setContentsMargins(0, 6, 0, 0)
+        empty_btn_row.setSpacing(10)
+        empty_btn_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._empty_primary_btn = QPushButton()
+        self._empty_primary_btn.setProperty("variant", "primary")
+        self._empty_primary_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._empty_primary_btn.clicked.connect(self._on_empty_primary_clicked)
+        empty_btn_row.addWidget(self._empty_primary_btn)
+
+        self._empty_secondary_btn = QPushButton()
+        self._empty_secondary_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._empty_secondary_btn.clicked.connect(self._on_empty_secondary_clicked)
+        empty_btn_row.addWidget(self._empty_secondary_btn)
+
+        empty_outer.addLayout(empty_btn_row)
+        empty_outer.addStretch(1)
+        self._content_stack.addWidget(self._empty_card)
+
+        # Page 2: Centered loading card
+        self._loading_card = QFrame()
+        self._loading_card.setProperty("panel", True)
+        load_lay = QVBoxLayout(self._loading_card)
+        load_lay.setContentsMargins(32, 28, 32, 28)
+        load_lay.setSpacing(10)
+        load_lay.addStretch(1)
+
+        self._loading_icon = QLabel()
+        self._loading_icon.setFixedSize(52, 52)
+        self._loading_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._loading_icon.setProperty("iconBadge", "accent")
+        set_themed_pixmap(self._loading_icon, "cloud_download", "accent", size=24)
+        load_lay.addWidget(self._loading_icon, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self._loading_title_lbl = QLabel()
+        self._loading_title_lbl.setProperty("role", "sectionTitle")
+        self._loading_title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._loading_title_lbl.setWordWrap(True)
+        load_lay.addWidget(self._loading_title_lbl)
+
+        self._loading_sub_lbl = QLabel(i18n.t("cloud.lookup_searching_sub"))
+        self._loading_sub_lbl.setProperty("role", "secondary")
+        self._loading_sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        load_lay.addWidget(self._loading_sub_lbl)
+
+        self._loading_bar = QProgressBar()
+        self._loading_bar.setRange(0, 0)
+        self._loading_bar.setFixedWidth(280)
+        load_lay.addWidget(self._loading_bar, 0, Qt.AlignmentFlag.AlignHCenter)
+        load_lay.addStretch(1)
+        self._content_stack.addWidget(self._loading_card)
+
+        root.addWidget(self._content_stack, 1)
 
         # Footer action buttons
         btn_row = QHBoxLayout()
@@ -164,7 +286,7 @@ class XiaomiRomLookupDialog(QDialog):
 
         self._copy_url_btn = QPushButton(escape_btn_text(i18n.t("cloud.lookup_copy_url")))
         self._copy_url_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._copy_url_btn.setIcon(svg_icon("copy", T.text_primary, size=14))
+        set_themed_icon(self._copy_url_btn, "copy", "text_primary", size=14)
         self._copy_url_btn.setEnabled(False)
         self._copy_url_btn.clicked.connect(self._copy_selected_url)
         btn_row.addWidget(self._copy_url_btn)
@@ -179,28 +301,174 @@ class XiaomiRomLookupDialog(QDialog):
         self._pick_btn = QPushButton(escape_btn_text(i18n.t("cloud.lookup_pick_btn")))
         self._pick_btn.setProperty("variant", "primary")
         self._pick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._pick_btn.setIcon(svg_icon("cloud_download", T.accent_on, size=15))
+        set_themed_icon(self._pick_btn, "cloud_download", "accent_on", size=15)
         self._pick_btn.setEnabled(False)
         self._pick_btn.clicked.connect(self._confirm_choice)
         btn_row.addWidget(self._pick_btn)
 
         root.addLayout(btn_row)
 
+        self._show_idle_state()
         self._query_input.setFocus()
         if initial_codename.strip():
             self.start_lookup()
 
+    def done(self, result: int) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            try:
+                self._worker.finished_ok.disconnect(self._on_lookup_ok)
+                self._worker.failed.disconnect(self._on_lookup_err)
+            except Exception:
+                pass
+            self._worker.setParent(None)
+            self._worker.finished.connect(self._worker.deleteLater)
+            self._worker = None
+        super().done(result)
+
+    def apply_theme(self) -> None:
+        """Refresh themed colors on table cells after a live Light/Dark switch."""
+        if self._filtered_entries:
+            self._render_table_rows()
+
+    def _clear_chips(self) -> None:
+        while self._chips_layout.count():
+            item = self._chips_layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _set_chips(self, chips: List[Tuple[str, object]]) -> None:
+        self._clear_chips()
+        for label, cb in chips:
+            btn = QPushButton(escape_btn_text(label))
+            btn.setProperty("chip", True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(cb)
+            self._chips_layout.addWidget(btn)
+        self._chips_container.setVisible(bool(chips))
+
+    def _configure_empty_card(
+        self,
+        icon_name: str,
+        badge_variant: str,
+        icon_token: str,
+        title: str,
+        desc: str,
+        primary: Optional[Tuple[str, str, object]] = None,
+        secondary: Optional[Tuple[str, str, object]] = None,
+        chips: Optional[List[Tuple[str, object]]] = None,
+    ) -> None:
+        set_dynamic_prop(self._empty_icon, "iconBadge", badge_variant)
+        set_themed_pixmap(self._empty_icon, icon_name, icon_token, size=24)
+        self._empty_title_lbl.setText(title)
+        self._empty_desc_lbl.setText(desc)
+        self._set_chips(chips or [])
+
+        if primary is not None:
+            p_text, p_icon, p_cb = primary
+            self._empty_primary_action = p_cb
+            self._empty_primary_btn.setText(escape_btn_text(p_text))
+            set_themed_icon(self._empty_primary_btn, p_icon, "accent_on", size=14)
+            self._empty_primary_btn.setVisible(True)
+        else:
+            self._empty_primary_action = None
+            self._empty_primary_btn.setVisible(False)
+
+        if secondary is not None:
+            s_text, s_icon, s_cb = secondary
+            self._empty_secondary_action = s_cb
+            self._empty_secondary_btn.setText(escape_btn_text(s_text))
+            set_themed_icon(self._empty_secondary_btn, s_icon, "text_primary", size=14)
+            self._empty_secondary_btn.setVisible(True)
+        else:
+            self._empty_secondary_action = None
+            self._empty_secondary_btn.setVisible(False)
+
+        self._content_stack.setCurrentIndex(self._PAGE_EMPTY)
+
+    def _on_empty_primary_clicked(self) -> None:
+        if callable(self._empty_primary_action):
+            self._empty_primary_action()
+
+    def _on_empty_secondary_clicked(self) -> None:
+        if callable(self._empty_secondary_action):
+            self._empty_secondary_action()
+
+    def _show_idle_state(self) -> None:
+        t = self.i18n.t
+        example_codes = ["songyuan", "myron", "fuxi", "houji"]
+        chips = [
+            (code, lambda _chk=False, c=code: self._quick_search_codename(c))
+            for code in example_codes
+        ]
+        self._configure_empty_card(
+            icon_name="search",
+            badge_variant="accent",
+            icon_token="accent",
+            title=t("cloud.lookup_idle_title"),
+            desc=t("cloud.lookup_idle_desc"),
+            primary=None,
+            secondary=None,
+            chips=chips,
+        )
+
+    def _quick_search_codename(self, codename: str) -> None:
+        self._query_input.setText(codename)
+        self.start_lookup()
+
+    def _focus_query_input(self) -> None:
+        self._query_input.setFocus()
+        self._query_input.selectAll()
+
+    def reset_filters_to_all(self) -> None:
+        """Reset region and source filters to All and refresh results immediately."""
+        self._region_combo.blockSignals(True)
+        self._source_combo.blockSignals(True)
+        try:
+            self._region_combo.setCurrentIndex(0)
+            self._source_combo.setCurrentIndex(0)
+        finally:
+            self._region_combo.blockSignals(False)
+            self._source_combo.blockSignals(False)
+        self._apply_region_filter()
+
+    def _select_region_filter(self, region: str) -> None:
+        idx = self._region_combo.findData(region)
+        self._source_combo.blockSignals(True)
+        self._region_combo.blockSignals(True)
+        try:
+            self._source_combo.setCurrentIndex(0)
+            if idx >= 0:
+                self._region_combo.setCurrentIndex(idx)
+            else:
+                self._region_combo.setCurrentIndex(0)
+        finally:
+            self._source_combo.blockSignals(False)
+            self._region_combo.blockSignals(False)
+        self._apply_region_filter()
+
     def start_lookup(self) -> None:
         query = self._query_input.text().strip()
         if not query:
+            self._focus_query_input()
             return
         if self._worker and self._worker.isRunning():
             return
+        self._has_searched = True
+        self._last_query = query
+        self._last_error = ""
         self._search_btn.setEnabled(False)
         self._pick_btn.setEnabled(False)
         self._copy_url_btn.setEnabled(False)
         self._table.setRowCount(0)
-        self._status_lbl.setText(self.i18n.t("cloud.lookup_searching", code=query))
+
+        searching_txt = self.i18n.t("cloud.lookup_searching", code=query)
+        self._status_lbl.setText(searching_txt)
+        self._loading_title_lbl.setText(searching_txt)
+        self._loading_sub_lbl.setText(self.i18n.t("cloud.lookup_searching_sub"))
+        self._content_stack.setCurrentIndex(self._PAGE_LOADING)
 
         worker = RomLookupWorker(query, parent=self)
         worker.finished_ok.connect(self._on_lookup_ok)
@@ -210,30 +478,76 @@ class XiaomiRomLookupDialog(QDialog):
 
     def _on_lookup_ok(self, entries: List[RomLookupEntry]) -> None:
         self._search_btn.setEnabled(True)
-        self._entries = entries
+        self._has_searched = True
+        self._last_error = ""
+        self._entries = list(entries)
         self._apply_region_filter()
 
     def _on_lookup_err(self, msg: str) -> None:
+        t = self.i18n.t
         self._search_btn.setEnabled(True)
-        self._status_lbl.setText(self.i18n.t("cloud.lookup_error", detail=msg))
+        self._has_searched = True
+        self._last_error = msg
+        self._entries = []
+        self._filtered_entries = []
+        self._pick_btn.setEnabled(False)
+        self._copy_url_btn.setEnabled(False)
+        self._status_lbl.setText(t("cloud.lookup_error", detail=msg))
+        self._configure_empty_card(
+            icon_name="x_circle",
+            badge_variant="danger",
+            icon_token="danger_fg",
+            title=t("cloud.lookup_error_title"),
+            desc=msg,
+            primary=(t("cloud.lookup_retry_btn"), "refresh", self.start_lookup),
+            secondary=(t("cloud.lookup_edit_query_btn"), "search", self._focus_query_input),
+        )
 
-    def _apply_region_filter(self) -> None:
-        reg_filter = str(self._region_combo.currentData() or "")
-        self._filtered_entries = [
-            e for e in self._entries if not reg_filter or e.region.lower() == reg_filter.lower()
-        ]
+    @staticmethod
+    def _format_source_counts(entries: List[RomLookupEntry]) -> str:
+        counts = Counter((e.source or "unknown") for e in entries)
+        order = ("hyperos.fans", "xiaomirom.com", "XiaomiFirmwareUpdater")
+        parts: List[str] = []
+        for src in order:
+            if counts.get(src):
+                parts.append(f"{src}: {counts[src]}")
+        for src, cnt in counts.items():
+            if src not in order and cnt:
+                parts.append(f"{src}: {cnt}")
+        return ", ".join(parts) if parts else "—"
+
+    @staticmethod
+    def _source_fg_color(source: str) -> QColor:
+        s = (source or "").lower()
+        if s == "hyperos.fans":
+            return QColor(T.info_fg)
+        if s == "xiaomirom.com":
+            return QColor(T.success_fg)
+        return QColor(T.text_secondary)
+
+    def _render_table_rows(self) -> None:
         self._table.setRowCount(len(self._filtered_entries))
         mono_font = QFont("Consolas", 9)
+        src_font = QFont(self.font())
+        src_font.setWeight(QFont.Weight.DemiBold)
 
         for row_idx, entry in enumerate(self._filtered_entries):
             reg_item = QTableWidgetItem(entry.region)
             reg_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
+            src_label = entry.source or "—"
+            src_item = QTableWidgetItem(src_label)
+            src_item.setFont(src_font)
+            src_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            src_item.setForeground(self._source_fg_color(entry.source))
+            src_item.setToolTip(f"{src_label}\n{entry.url}")
+
             ver_item = QTableWidgetItem(entry.version)
             ver_item.setFont(mono_font)
             ver_item.setForeground(QColor(T.accent_soft_fg))
 
-            and_item = QTableWidgetItem(f"Android {entry.android_ver}")
+            and_text = f"Android {entry.android_ver}" if entry.android_ver and entry.android_ver != "—" else "—"
+            and_item = QTableWidgetItem(and_text)
             and_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
             file_item = QTableWidgetItem(entry.filename)
@@ -241,20 +555,126 @@ class XiaomiRomLookupDialog(QDialog):
             file_item.setToolTip(entry.url)
 
             self._table.setItem(row_idx, 0, reg_item)
-            self._table.setItem(row_idx, 1, ver_item)
-            self._table.setItem(row_idx, 2, and_item)
-            self._table.setItem(row_idx, 3, file_item)
+            self._table.setItem(row_idx, 1, src_item)
+            self._table.setItem(row_idx, 2, ver_item)
+            self._table.setItem(row_idx, 3, and_item)
+            self._table.setItem(row_idx, 4, file_item)
+
+    def _apply_region_filter(self) -> None:
+        t = self.i18n.t
+        reg_filter = str(self._region_combo.currentData() or "")
+        src_filter = str(self._source_combo.currentData() or "")
+
+        self._filtered_entries = [
+            e
+            for e in self._entries
+            if (not reg_filter or e.region.lower() == reg_filter.lower())
+            and (not src_filter or (e.source or "").lower() == src_filter.lower())
+        ]
+        self._render_table_rows()
 
         has_rows = len(self._filtered_entries) > 0
         self._pick_btn.setEnabled(has_rows)
         self._copy_url_btn.setEnabled(has_rows)
+
         if has_rows:
+            self._content_stack.setCurrentIndex(self._PAGE_TABLE)
             self._table.selectRow(0)
-            self._status_lbl.setText(
-                self.i18n.t("cloud.lookup_found", count=len(self._filtered_entries))
+            src_summary = self._format_source_counts(self._filtered_entries)
+            if reg_filter or src_filter:
+                filter_parts = [p for p in (reg_filter, src_filter) if p]
+                self._status_lbl.setText(
+                    t(
+                        "cloud.lookup_found_filtered",
+                        shown=len(self._filtered_entries),
+                        total=len(self._entries),
+                        filter_desc=" · ".join(filter_parts),
+                        sources=src_summary,
+                    )
+                )
+            else:
+                self._status_lbl.setText(
+                    t(
+                        "cloud.lookup_found",
+                        count=len(self._filtered_entries),
+                        sources=src_summary,
+                    )
+                )
+            return
+
+        # 0 filtered rows — never leave a blank table!
+        if not self._has_searched and not self._entries:
+            self._show_idle_state()
+            return
+
+        query_disp = self._last_query or self._query_input.text().strip() or "—"
+
+        if self._entries:
+            # Entries exist in other regions and/or other sources!
+            reg_counts = Counter(e.region for e in self._entries)
+            ordered_regs = sorted(
+                reg_counts.keys(),
+                key=lambda r: (
+                    CANONICAL_REGIONS.index(r) if r in CANONICAL_REGIONS else 99,
+                    r,
+                ),
+            )
+            regions_str = ", ".join(ordered_regs)
+            sources_str = self._format_source_counts(self._entries)
+
+            if reg_filter and not src_filter:
+                title = t("cloud.lookup_empty_region_title", region=reg_filter, query=query_disp)
+                desc = t(
+                    "cloud.lookup_empty_region_desc",
+                    total=len(self._entries),
+                    regions=regions_str,
+                )
+                primary_label = t("cloud.lookup_show_all_regions")
+            elif src_filter and not reg_filter:
+                title = t("cloud.lookup_empty_filter_title", filter_desc=src_filter, query=query_disp)
+                desc = t(
+                    "cloud.lookup_empty_source_desc",
+                    total=len(self._entries),
+                    sources=sources_str,
+                )
+                primary_label = t("cloud.lookup_reset_filters")
+            else:
+                filter_desc = " · ".join(p for p in (reg_filter, src_filter) if p)
+                title = t("cloud.lookup_empty_filter_title", filter_desc=filter_desc, query=query_disp)
+                desc = t(
+                    "cloud.lookup_empty_region_desc",
+                    total=len(self._entries),
+                    regions=regions_str,
+                )
+                primary_label = t("cloud.lookup_show_all_regions")
+
+            region_chips = [
+                (f"{r} ({reg_counts[r]})", lambda _chk=False, reg=r: self._select_region_filter(reg))
+                for r in ordered_regs[:5]
+            ]
+            self._status_lbl.setText(t("cloud.lookup_empty"))
+            self._configure_empty_card(
+                icon_name="alert_triangle",
+                badge_variant="warning",
+                icon_token="warning_fg",
+                title=title,
+                desc=desc,
+                primary=(primary_label, "layers", self.reset_filters_to_all),
+                secondary=None,
+                chips=region_chips,
             )
         else:
-            self._status_lbl.setText(self.i18n.t("cloud.lookup_empty"))
+            # Truly 0 results across all sources
+            self._status_lbl.setText(t("cloud.lookup_empty"))
+            self._configure_empty_card(
+                icon_name="search",
+                badge_variant="neutral",
+                icon_token="text_secondary",
+                title=t("cloud.lookup_empty_none_title", query=query_disp),
+                desc=t("cloud.lookup_empty_none_desc"),
+                primary=(t("cloud.lookup_retry_btn"), "refresh", self.start_lookup),
+                secondary=(t("cloud.lookup_edit_query_btn"), "search", self._focus_query_input),
+            )
 
     def _current_entry(self) -> Optional[RomLookupEntry]:
         row = self._table.currentRow()
@@ -277,6 +697,9 @@ class XiaomiRomLookupDialog(QDialog):
             return
         self.selected_entry = entry
         self.accept()
+
+
+RomLookupDialog = XiaomiRomLookupDialog
 
 
 class CloudExtractPage(QWidget):
@@ -336,7 +759,7 @@ class CloudExtractPage(QWidget):
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(8)
         hdr_ic = QLabel()
-        hdr_ic.setPixmap(svg_pixmap("cloud_download", T.accent, size=17))
+        set_themed_pixmap(hdr_ic, "cloud_download", "accent", size=17)
         self._src_title_lbl = QLabel()
         self._src_title_lbl.setProperty("role", "sectionTitle")
 
@@ -364,26 +787,26 @@ class CloudExtractPage(QWidget):
 
         self._paste_btn = QPushButton()
         self._paste_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._paste_btn.setIcon(svg_icon("copy", T.text_primary, size=14))
+        set_themed_icon(self._paste_btn, "copy", "text_primary", size=14)
         self._paste_btn.clicked.connect(self._paste_and_inspect)
         url_row.addWidget(self._paste_btn)
 
         self._browse_file_btn = QPushButton()
         self._browse_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._browse_file_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._browse_file_btn, "folder", "text_primary", size=14)
         self._browse_file_btn.clicked.connect(self._browse_local_archive)
         url_row.addWidget(self._browse_file_btn)
 
         self._lookup_btn = QPushButton()
         self._lookup_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._lookup_btn.setIcon(svg_icon("search", T.accent, size=14))
+        set_themed_icon(self._lookup_btn, "search", "accent", size=14)
         self._lookup_btn.clicked.connect(self.open_rom_lookup_dialog)
         url_row.addWidget(self._lookup_btn)
 
         self._inspect_btn = QPushButton()
         self._inspect_btn.setProperty("variant", "primary")
         self._inspect_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._inspect_btn.setIcon(svg_icon("play", T.accent_on, size=13))
+        set_themed_icon(self._inspect_btn, "play", "accent_on", size=13)
         self._inspect_btn.clicked.connect(self.inspect_current_source)
         url_row.addWidget(self._inspect_btn)
 
@@ -431,7 +854,7 @@ class CloudExtractPage(QWidget):
         self._meta_btn = QPushButton()
         self._meta_btn.setProperty("variant", "subtle")
         self._meta_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._meta_btn.setIcon(svg_icon("info", T.info_fg, size=13))
+        set_themed_icon(self._meta_btn, "info", "info_fg", size=13)
         self._meta_btn.setEnabled(False)
         self._meta_btn.clicked.connect(self._show_metadata_dialog)
         filter_row.addWidget(self._meta_btn)
@@ -455,6 +878,7 @@ class CloudExtractPage(QWidget):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.verticalHeader().setVisible(False)
+        self._table.verticalHeader().setDefaultSectionSize(34)
 
         self._header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self._table.setColumnWidth(0, 74)
@@ -490,13 +914,13 @@ class CloudExtractPage(QWidget):
 
         self._browse_out_btn = QPushButton()
         self._browse_out_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._browse_out_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._browse_out_btn, "folder", "text_primary", size=14)
         self._browse_out_btn.clicked.connect(self._browse_output_dir)
         out_row.addWidget(self._browse_out_btn)
 
         self._open_out_btn = QPushButton()
         self._open_out_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._open_out_btn.setIcon(svg_icon("external_link", T.text_primary, size=14))
+        set_themed_icon(self._open_out_btn, "external_link", "text_primary", size=14)
         self._open_out_btn.clicked.connect(self._open_output_dir)
         out_row.addWidget(self._open_out_btn)
 
@@ -525,14 +949,14 @@ class CloudExtractPage(QWidget):
 
         self._send_quick_flash_btn = QPushButton()
         self._send_quick_flash_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._send_quick_flash_btn.setIcon(svg_icon("flash", T.accent, size=14))
+        set_themed_icon(self._send_quick_flash_btn, "flash", "accent", size=14)
         self._send_quick_flash_btn.setVisible(False)
         self._send_quick_flash_btn.clicked.connect(self._handoff_to_quick_flash)
         run_row.addWidget(self._send_quick_flash_btn)
 
         self._send_vboot_btn = QPushButton()
         self._send_vboot_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._send_vboot_btn.setIcon(svg_icon("shield_off", T.info_fg, size=14))
+        set_themed_icon(self._send_vboot_btn, "shield_off", "info_fg", size=14)
         self._send_vboot_btn.setVisible(False)
         self._send_vboot_btn.clicked.connect(self._handoff_to_vendor_boot)
         run_row.addWidget(self._send_vboot_btn)
@@ -540,7 +964,7 @@ class CloudExtractPage(QWidget):
         self._cancel_btn = QPushButton()
         self._cancel_btn.setProperty("variant", "danger")
         self._cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._cancel_btn.setIcon(svg_icon("square", T.danger_btn_on, size=13))
+        set_themed_icon(self._cancel_btn, "square", "danger_btn_on", size=13)
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self.cancel_active_jobs)
         run_row.addWidget(self._cancel_btn)
@@ -548,7 +972,7 @@ class CloudExtractPage(QWidget):
         self._extract_btn = QPushButton()
         self._extract_btn.setProperty("variant", "primary")
         self._extract_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._extract_btn.setIcon(svg_icon("download", T.accent_on, size=15))
+        set_themed_icon(self._extract_btn, "download", "accent_on", size=15)
         self._extract_btn.setEnabled(False)
         self._extract_btn.clicked.connect(self.start_extraction)
         run_row.addWidget(self._extract_btn)
@@ -708,9 +1132,10 @@ class CloudExtractPage(QWidget):
             self._url_input.setText(entry.url)
             base_out = get_app_root() / "output" / "cloud_extracted" / entry.filename.replace(".zip", "")
             self._out_input.setText(str(base_out))
+            src_tag = f" · {entry.source}" if entry.source else ""
             self._log_console.append_log(
                 "INFO",
-                f"Selected ROM [{entry.region}] {entry.version} ({entry.filename})",
+                f"Selected ROM [{entry.region}{src_tag}] {entry.version} ({entry.filename})",
             )
             self.inspect_current_source()
 

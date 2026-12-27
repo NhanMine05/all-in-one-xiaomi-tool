@@ -6,8 +6,9 @@ Features:
 - Pure-Python Android OTA CrAU v2 (DeltaArchiveManifest) Protobuf wire-format parser & parallel
   partition extractor (REPLACE, REPLACE_XZ, REPLACE_BZ, ZERO/DISCARD, optional ZSTD) with SHA-256 verification.
 - Remote & local standard .zip central-directory inspection and streaming member extraction.
-- Multi-source Xiaomi Recovery ROM lookup by codename or model keyword (xiaomirom.com /series/<code/>
-  supporting unquoted minified HTML attributes + parallel regional scraping + XiaomiFirmwareUpdater fallback).
+- Multi-source Xiaomi Recovery ROM lookup by codename or model keyword (parallel hyperos.fans JSON
+  API + xiaomirom.com /series/<code/> regional scraping + XiaomiFirmwareUpdater fallback) with
+  filename deduplication and canonical region normalization.
 - Non-blocking PySide6 QThread workers for lookup, source inspection, and cancellable parallel extraction.
 """
 
@@ -18,6 +19,7 @@ import concurrent.futures
 import hashlib
 import http.client
 import io
+import json
 import lzma
 import os
 import re
@@ -48,6 +50,22 @@ ROM_MIRRORS: Tuple[str, ...] = (
     "https://cdnorg.d.miui.com",
     "https://bn.d.miui.com",
 )
+
+HYPEROS_FANS_DEVICE_URL = "https://data.hyperos.fans/devices/{codename}.json"
+HYPEROS_FANS_INDEX_URL = "https://data.hyperos.fans/devices.json"
+
+CANONICAL_REGIONS: Tuple[str, ...] = (
+    "China",
+    "Global",
+    "EEA",
+    "Taiwan",
+    "India",
+    "Indonesia",
+    "Russia",
+    "Turkey",
+    "Japan",
+)
+_REGION_ORDER: Dict[str, int] = {reg: idx for idx, reg in enumerate(CANONICAL_REGIONS)}
 
 
 # ============================================================================
@@ -748,6 +766,7 @@ class RomLookupEntry:
     android_ver: str
     filename: str
     url: str
+    source: str = ""
 
 
 def _http_get_text(url: str, timeout: float = 12.0) -> str:
@@ -757,23 +776,98 @@ def _http_get_text(url: str, timeout: float = 12.0) -> str:
         return resp.read().decode("utf-8", errors="replace")
 
 
-def _detect_region_label(slug: str) -> str:
-    s = slug.lower()
+def normalize_region_label(raw: str) -> str:
+    """Normalize region codes, slugs, or branch names into canonical Xiaomi region labels."""
+    s = (raw or "").strip().lower()
+    if not s:
+        return "Global"
+
+    exact_map = {
+        "cn": "China",
+        "china": "China",
+        "zh": "China",
+        "global": "Global",
+        "mi": "Global",
+        "intl": "Global",
+        "eea": "EEA",
+        "eu": "EEA",
+        "europe": "EEA",
+        "tw": "Taiwan",
+        "taiwan": "Taiwan",
+        "in": "India",
+        "india": "India",
+        "id": "Indonesia",
+        "indonesia": "Indonesia",
+        "ru": "Russia",
+        "russia": "Russia",
+        "tr": "Turkey",
+        "turkey": "Turkey",
+        "jp": "Japan",
+        "japan": "Japan",
+        "kr": "Korea",
+        "korea": "Korea",
+        "lm": "Latin America",
+        "mx": "Mexico",
+    }
+    if s in exact_map:
+        return exact_map[s]
+
+    tokens = [tok for tok in re.split(r"[^a-z0-9]+", s) if tok]
+    token_set = set(tokens)
+    # Check specific regional keywords BEFORE "global" (e.g. songyuan_eea_global -> EEA)
     for key, label in (
         ("china", "China"),
-        ("global", "Global"),
-        ("europe", "EEA"),
         ("eea", "EEA"),
+        ("europe", "EEA"),
         ("taiwan", "Taiwan"),
         ("india", "India"),
         ("indonesia", "Indonesia"),
         ("russia", "Russia"),
         ("turkey", "Turkey"),
         ("japan", "Japan"),
+        ("korea", "Korea"),
     ):
-        if f"-{key}-" in f"-{s}-":
+        if key in token_set:
             return label
+
+    # Match 2-letter regional tokens inside underscore/hyphen branch codes (e.g. songyuan_tw_global)
+    for code, label in (
+        ("cn", "China"),
+        ("eu", "EEA"),
+        ("tw", "Taiwan"),
+        ("in", "India"),
+        ("id", "Indonesia"),
+        ("ru", "Russia"),
+        ("tr", "Turkey"),
+        ("jp", "Japan"),
+        ("kr", "Korea"),
+    ):
+        if f"_{code}_" in f"_{s}_" or f"-{code}-" in f"-{s}-":
+            return label
+
+    if "global" in token_set:
+        return "Global"
     return "Global"
+
+
+def _detect_region_label(slug: str) -> str:
+    return normalize_region_label(slug)
+
+
+def _version_sort_key(version: str) -> Tuple[int, Tuple[int, ...], str]:
+    """Return a sortable key ranking newer HyperOS/MIUI version strings higher."""
+    v = (version or "").strip()
+    upper = v.upper()
+    tier = 2 if upper.startswith("OS") else (1 if upper.startswith("V") else 0)
+    m = re.search(r"(\d+(?:\.\d+)*)", v)
+    nums = tuple(int(p) for p in m.group(1).split(".")) if m else ()
+    return (tier, nums, v)
+
+
+def _is_secondary_rom_entry(entry: RomLookupEntry) -> bool:
+    fn = entry.filename.lower()
+    ver = entry.version.lower()
+    return ("_demo" in fn) or ("demo-" in fn) or (".ep." in ver) or ("epstdee" in fn)
 
 
 def parse_rom_zip_metadata(zname: str) -> Optional[Tuple[str, str]]:
@@ -818,6 +912,7 @@ def parse_xiaomirom_region_zips(page_html: str, region: str, max_per_region: int
     zip_re = re.compile(
         r'([A-Za-z0-9._-]+(?:-ota_full-[A-Za-z0-9._-]+-user-[0-9.]+-[0-9a-fA-F]{8,16}|_[A-Za-z0-9._-]+_[0-9a-fA-F]{10}_[0-9.]+)\.zip)'
     )
+    norm_region = normalize_region_label(region)
     entries: List[RomLookupEntry] = []
     seen = set()
     for zm in zip_re.finditer(page_html):
@@ -831,11 +926,12 @@ def parse_xiaomirom_region_zips(page_html: str, region: str, max_per_region: int
         ver, and_ver = parsed
         entries.append(
             RomLookupEntry(
-                region=region,
+                region=norm_region,
                 version=ver,
                 android_ver=and_ver,
                 filename=zname,
                 url=f"{ROM_MIRRORS[0]}/{ver}/{zname}",
+                source="xiaomirom.com",
             )
         )
         if len(entries) >= max_per_region:
@@ -843,8 +939,194 @@ def parse_xiaomirom_region_zips(page_html: str, region: str, max_per_region: int
     return entries
 
 
-def lookup_xiaomi_recovery_roms(query: str) -> List[RomLookupEntry]:
-    """Lookup public Xiaomi Recovery ROM (.zip) CDN links for a codename (e.g. 'myron', 'fuxi', 'dada')."""
+def parse_hyperos_fans_index(index_data: object, query: str, max_matches: int = 3) -> List[str]:
+    """Resolve a codename or model keyword against data.hyperos.fans/devices.json."""
+    if not isinstance(index_data, dict):
+        return []
+    raw_q = query.strip().lower()
+    if not raw_q:
+        return []
+    tokens = [tok for tok in re.split(r"[\s/_-]+", raw_q) if tok]
+    if not tokens:
+        return []
+
+    exact: List[str] = []
+    partial: List[str] = []
+    seen = set()
+
+    for brand_block in index_data.values():
+        if not isinstance(brand_block, dict):
+            continue
+        devices = brand_block.get("devices")
+        if not isinstance(devices, list):
+            continue
+        for dev in devices:
+            if not isinstance(dev, dict):
+                continue
+            code = str(dev.get("code") or "").strip().lower()
+            if not code or code in seen:
+                continue
+            name_obj = dev.get("name") or {}
+            series_obj = dev.get("series") or {}
+            name_en = str(name_obj.get("en") or "").lower() if isinstance(name_obj, dict) else str(name_obj).lower()
+            name_zh = str(name_obj.get("zh") or "").lower() if isinstance(name_obj, dict) else ""
+            series_en = str(series_obj.get("en") or "").lower() if isinstance(series_obj, dict) else ""
+            haystack = f"{code} {name_en} {name_zh} {series_en}"
+
+            if code == raw_q or code == raw_q.split("_")[0]:
+                seen.add(code)
+                exact.append(code)
+            elif all(tok in haystack for tok in tokens):
+                seen.add(code)
+                partial.append(code)
+
+    return (exact + partial)[:max_matches]
+
+
+def parse_hyperos_fans_device_json(data: object, max_per_region: int = 12) -> List[RomLookupEntry]:
+    """Parse Recovery ROM .zip entries from a data.hyperos.fans/devices/<codename>.json payload."""
+    if not isinstance(data, dict):
+        return []
+    branches = data.get("branches")
+    if not isinstance(branches, list):
+        return []
+
+    by_region: Dict[str, List[Tuple[int, RomLookupEntry]]] = {}
+    seen_files = set()
+
+    for branch in branches:
+        if not isinstance(branch, dict):
+            continue
+        raw_reg = str(branch.get("region") or "").strip()
+        branch_code = str(branch.get("branchCode") or "").strip()
+        name_obj = branch.get("name")
+        branch_name_en = (
+            str(name_obj.get("en") or "").strip()
+            if isinstance(name_obj, dict)
+            else str(name_obj or "").strip()
+        )
+        region = normalize_region_label(raw_reg or branch_code or branch_name_en)
+
+        ep_flag = int(branch.get("ep") or 0) if str(branch.get("ep") or "0").isdigit() else 0
+        idtag = str(branch.get("idtag") or "").strip().upper()
+        bcode_l = branch_code.lower()
+        bname_l = branch_name_en.lower()
+        is_demo_or_ep = (
+            ep_flag != 0
+            or "demo" in bcode_l
+            or "demo" in bname_l
+            or "enterprise" in bname_l
+            or idtag in {"CNOD", "EPSTD"}
+            or idtag.startswith("EP")
+        )
+        branch_prio = 1 if is_demo_or_ep else 0
+
+        roms = branch.get("roms")
+        if not isinstance(roms, dict):
+            continue
+        for ver_key, rom_info in roms.items():
+            if not isinstance(rom_info, dict):
+                continue
+            rec = str(rom_info.get("recovery") or "").strip()
+            if not rec or not rec.lower().endswith(".zip"):
+                continue
+
+            if rec.lower().startswith(("http://", "https://")):
+                url = rec
+                filename = urllib.parse.urlsplit(rec).path.rsplit("/", 1)[-1]
+            else:
+                filename = rec.rsplit("/", 1)[-1]
+                url = ""
+
+            if not filename:
+                continue
+            fname_key = filename.lower()
+            if fname_key in seen_files:
+                continue
+
+            parsed_meta = parse_rom_zip_metadata(filename)
+            os_ver = str(rom_info.get("os") or "").strip()
+            if not os_ver:
+                os_ver = parsed_meta[0] if parsed_meta else str(ver_key or "").strip()
+            if not os_ver:
+                continue
+
+            and_ver = str(rom_info.get("android") or "").strip()
+            if not and_ver:
+                and_ver = parsed_meta[1] if parsed_meta else "—"
+
+            if not url:
+                url = f"{ROM_MIRRORS[0]}/{os_ver}/{filename}"
+
+            seen_files.add(fname_key)
+            entry = RomLookupEntry(
+                region=region,
+                version=os_ver,
+                android_ver=and_ver,
+                filename=filename,
+                url=url,
+                source="hyperos.fans",
+            )
+            by_region.setdefault(region, []).append((branch_prio, entry))
+
+    results: List[RomLookupEntry] = []
+    for region in sorted(by_region.keys(), key=lambda r: (_REGION_ORDER.get(r, 99), r)):
+        bucket = by_region[region]
+        bucket.sort(key=lambda pair: _version_sort_key(pair[1].version), reverse=True)
+        bucket.sort(key=lambda pair: pair[0])
+        results.extend(entry for _, entry in bucket[:max_per_region])
+    return results
+
+
+def lookup_hyperos_fans_roms(query: str, max_per_region: int = 12) -> List[RomLookupEntry]:
+    """Query hyperos.fans device JSON (direct codename first, devices.json keyword fallback)."""
+    raw_q = query.strip().lower()
+    if not raw_q:
+        return []
+    base_code = raw_q.split("_")[0]
+
+    # 1. Direct codename JSON lookup (~25 KB, fast)
+    for cand in dict.fromkeys([raw_q, base_code]):
+        if not re.fullmatch(r"[a-z0-9-]+", cand):
+            continue
+        try:
+            txt = _http_get_text(HYPEROS_FANS_DEVICE_URL.format(codename=cand), timeout=10.0)
+            payload = json.loads(txt)
+            entries = parse_hyperos_fans_device_json(payload, max_per_region=max_per_region)
+            if entries:
+                return entries
+        except Exception:
+            pass
+
+    # 2. Keyword fallback via data.hyperos.fans/devices.json (e.g. "k100 pro max", "xiaomi 13")
+    try:
+        idx_txt = _http_get_text(HYPEROS_FANS_INDEX_URL, timeout=12.0)
+        matched_codes = parse_hyperos_fans_index(json.loads(idx_txt), raw_q, max_matches=3)
+    except Exception:
+        return []
+
+    if not matched_codes:
+        return []
+
+    def fetch_code(code: str) -> List[RomLookupEntry]:
+        try:
+            txt = _http_get_text(HYPEROS_FANS_DEVICE_URL.format(codename=code), timeout=10.0)
+            return parse_hyperos_fans_device_json(json.loads(txt), max_per_region=max_per_region)
+        except Exception:
+            return []
+
+    entries: List[RomLookupEntry] = []
+    if len(matched_codes) == 1:
+        entries.extend(fetch_code(matched_codes[0]))
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(matched_codes)) as pool:
+            for chunk in pool.map(fetch_code, matched_codes):
+                entries.extend(chunk)
+    return entries
+
+
+def lookup_xiaomirom_roms(query: str) -> List[RomLookupEntry]:
+    """Query xiaomirom.com /series/<code/> and regional ROM pages."""
     raw_q = query.strip().lower()
     if not raw_q:
         return []
@@ -871,9 +1153,8 @@ def lookup_xiaomi_recovery_roms(query: str) -> List[RomLookupEntry]:
         except Exception:
             pass
 
-    region_order = {"China": 0, "Global": 1, "EEA": 2, "Taiwan": 3, "Indonesia": 4, "India": 5, "Russia": 6}
     rom_pages.sort(
-        key=lambda u: region_order.get(_detect_region_label(u.rstrip("/").rsplit("/", 1)[-1]), 99)
+        key=lambda u: _REGION_ORDER.get(_detect_region_label(u.rstrip("/").rsplit("/", 1)[-1]), 99)
     )
 
     def fetch_one(url: str) -> List[RomLookupEntry]:
@@ -886,59 +1167,147 @@ def lookup_xiaomi_recovery_roms(query: str) -> List[RomLookupEntry]:
             return []
 
     results: List[RomLookupEntry] = []
-    targets = rom_pages[:8]
+    targets = rom_pages[:10]
     if targets:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
             for chunk in pool.map(fetch_one, targets):
                 results.extend(chunk)
-
-    # 3. Fallback to XiaomiFirmwareUpdater GitHub tracker if xiaomirom.com is unreachable
-    if not results:
-        try:
-            yml_txt = _http_get_text(
-                "https://raw.githubusercontent.com/XiaomiFirmwareUpdater/miui-updates-tracker/master/data/latest.yml",
-                timeout=15.0,
-            )
-            for blk in yml_txt.split("\n- "):
-                if f"codename: {base_code}" not in blk.lower():
-                    continue
-                if "method: recovery" not in blk.lower():
-                    continue
-                m_link = re.search(r"link:\s*(https?://\S+\.zip)", blk, re.IGNORECASE)
-                if not m_link:
-                    continue
-                furl = m_link.group(1).strip()
-                zname = furl.rsplit("/", 1)[-1]
-                parsed = parse_rom_zip_metadata(zname)
-                ver, and_ver = parsed if parsed else ("Unknown", "—")
-                reg = "China"
-                m_name = re.search(r"name:\s*(.+)", blk)
-                if m_name:
-                    nm = m_name.group(1).lower()
-                    for kw, lbl in (
-                        ("eea", "EEA"),
-                        ("global", "Global"),
-                        ("taiwan", "Taiwan"),
-                        ("india", "India"),
-                        ("indonesia", "Indonesia"),
-                        ("russia", "Russia"),
-                    ):
-                        if kw in nm:
-                            reg = lbl
-                            break
-                results.append(
-                    RomLookupEntry(
-                        region=reg,
-                        version=ver,
-                        android_ver=and_ver,
-                        filename=zname,
-                        url=furl,
-                    )
-                )
-        except Exception:
-            pass
-
     return results
+
+
+def lookup_xfu_roms(query: str) -> List[RomLookupEntry]:
+    """Fallback lookup against XiaomiFirmwareUpdater miui-updates-tracker latest.yml."""
+    raw_q = query.strip().lower()
+    if not raw_q:
+        return []
+    base_code = raw_q.split("_")[0]
+
+    results: List[RomLookupEntry] = []
+    try:
+        yml_txt = _http_get_text(
+            "https://raw.githubusercontent.com/XiaomiFirmwareUpdater/miui-updates-tracker/master/data/latest.yml",
+            timeout=15.0,
+        )
+        for blk in yml_txt.split("\n- "):
+            if f"codename: {base_code}" not in blk.lower():
+                continue
+            if "method: recovery" not in blk.lower():
+                continue
+            m_link = re.search(r"link:\s*(https?://\S+\.zip)", blk, re.IGNORECASE)
+            if not m_link:
+                continue
+            furl = m_link.group(1).strip()
+            zname = furl.rsplit("/", 1)[-1]
+            parsed = parse_rom_zip_metadata(zname)
+            ver, and_ver = parsed if parsed else ("Unknown", "—")
+            reg = "China"
+            m_name = re.search(r"name:\s*(.+)", blk)
+            if m_name:
+                nm = m_name.group(1).strip()
+                if any(
+                    kw in nm.lower()
+                    for kw in ("eea", "europe", "global", "taiwan", "india", "indonesia", "russia", "turkey", "japan")
+                ):
+                    reg = normalize_region_label(nm)
+            results.append(
+                RomLookupEntry(
+                    region=reg,
+                    version=ver,
+                    android_ver=and_ver,
+                    filename=zname,
+                    url=furl,
+                    source="XiaomiFirmwareUpdater",
+                )
+            )
+    except Exception:
+        pass
+    return results
+
+
+def _entry_quality_score(entry: RomLookupEntry) -> Tuple[int, int, int, int, int]:
+    """Score a RomLookupEntry so deduplication prefers valid CDN mirrors & richer metadata."""
+    url_l = (entry.url or "").strip().lower()
+    if any(url_l.startswith(m.lower() + "/") for m in ROM_MIRRORS):
+        cdn_score = 3
+    elif url_l.startswith("https://") and url_l.endswith(".zip"):
+        cdn_score = 2
+    elif url_l.startswith("http://") and url_l.endswith(".zip"):
+        cdn_score = 1
+    else:
+        cdn_score = 0
+
+    ver_ok = 1 if (entry.version and entry.version not in ("Unknown", "—")) else 0
+    and_ok = 1 if (entry.android_ver and entry.android_ver not in ("Unknown", "—")) else 0
+    reg_ok = 1 if entry.region in CANONICAL_REGIONS else 0
+    src_prio = {"hyperos.fans": 3, "xiaomirom.com": 2, "XiaomiFirmwareUpdater": 1}.get(entry.source, 0)
+    return (cdn_score, ver_ok + and_ok, reg_ok, ver_ok, src_prio)
+
+
+def merge_rom_lookup_entries(entries: List[RomLookupEntry]) -> List[RomLookupEntry]:
+    """Merge, normalize, deduplicate by filename, and sort ROM entries across sources."""
+    dedup: Dict[str, RomLookupEntry] = {}
+    for raw_entry in entries:
+        fname = (raw_entry.filename or "").strip()
+        if not fname:
+            continue
+        norm = RomLookupEntry(
+            region=normalize_region_label(raw_entry.region),
+            version=(raw_entry.version or "").strip() or "Unknown",
+            android_ver=(raw_entry.android_ver or "").strip() or "—",
+            filename=fname,
+            url=(raw_entry.url or "").strip(),
+            source=(raw_entry.source or "").strip(),
+        )
+        key = fname.lower()
+        existing = dedup.get(key)
+        if existing is None:
+            dedup[key] = norm
+            continue
+
+        if _entry_quality_score(norm) > _entry_quality_score(existing):
+            winner, loser = norm, existing
+        else:
+            winner, loser = existing, norm
+
+        # Fill any missing metadata from the other source without losing the winning mirror/source
+        if winner.version in ("", "Unknown", "—") and loser.version not in ("", "Unknown", "—"):
+            winner.version = loser.version
+        if winner.android_ver in ("", "Unknown", "—") and loser.android_ver not in ("", "Unknown", "—"):
+            winner.android_ver = loser.android_ver
+        if winner.region == "Global" and loser.region != "Global" and loser.region in CANONICAL_REGIONS:
+            winner.region = loser.region
+        if not winner.source and loser.source:
+            winner.source = loser.source
+        dedup[key] = winner
+
+    merged = list(dedup.values())
+    merged.sort(key=lambda e: _version_sort_key(e.version), reverse=True)
+    merged.sort(key=lambda e: (_REGION_ORDER.get(e.region, 99), 1 if _is_secondary_rom_entry(e) else 0))
+    return merged
+
+
+def lookup_xiaomi_recovery_roms(query: str) -> List[RomLookupEntry]:
+    """Lookup public Xiaomi Recovery ROM (.zip) CDN links from hyperos.fans + xiaomirom.com in parallel."""
+    raw_q = query.strip().lower()
+    if not raw_q:
+        return []
+
+    combined: List[RomLookupEntry] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        fut_hof = pool.submit(lookup_hyperos_fans_roms, raw_q)
+        fut_xrom = pool.submit(lookup_xiaomirom_roms, raw_q)
+        for fut in (fut_hof, fut_xrom):
+            try:
+                combined.extend(fut.result())
+            except Exception:
+                pass
+
+    merged = merge_rom_lookup_entries(combined)
+    if merged:
+        return merged
+
+    # Fallback to XiaomiFirmwareUpdater GitHub tracker when both primary sources return nothing
+    return merge_rom_lookup_entries(lookup_xfu_roms(raw_q))
 
 
 # ============================================================================
