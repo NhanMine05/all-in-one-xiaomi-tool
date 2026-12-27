@@ -516,16 +516,33 @@ def test_main_window_tab_switches_device_persistence_and_driver_banner_dismiss(
     monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
     win = MainWindow()
     try:
-        # 11 pages: Convert, Cloud Extractor, Flash, Quick Flash & Reboot, ADB Debloater, Scrcpy, Vendor Boot No-AVB, K100 Tool, CMD/Terminal, Tools, Settings
-        assert win._stack.count() == 11
+        # 12 pages: Overview Bento + Convert, Cloud Extractor, Flash, Quick Flash & Reboot, ADB Debloater, Scrcpy, Vendor Boot No-AVB, K100 Tool, CMD/Terminal, Tools, Settings
+        assert win._stack.count() == 12
         assert len(win._nav_buttons) == len(win.NAV_DEFS)
+        from ui.theme import TOKENS as T
         from ui.widgets import escape_btn_text
 
+        # Collapsed rail uses icon-only buttons with full tooltips; expanding reveals labels
+        for idx, (_icon, key) in enumerate(win.NAV_DEFS):
+            expected_tip = win.i18n.t(key)
+            assert win._nav_buttons[idx].toolTip().startswith(expected_tip)
+
+        win._apply_sidebar_mode(True, persist=False)
         for idx, (_icon, key) in enumerate(win.NAV_DEFS):
             expected = escape_btn_text(win.i18n.t(key))
             assert win._nav_buttons[idx].text().startswith(expected), (
                 f"Nav button {idx} expected prefix {expected!r}, got {win._nav_buttons[idx].text()!r}"
             )
+        win._apply_sidebar_mode(False, persist=False)
+
+        # Instant Light <-> Dark theme toggle persists cleanly
+        assert T.current_mode == "light"
+        win.toggle_theme()
+        assert T.current_mode == "dark"
+        assert win.config_store.settings.theme == "dark"
+        win.toggle_theme()
+        assert T.current_mode == "light"
+        assert win.config_store.settings.theme == "light"
 
         # Missing drivers banner shows, and once dismissed does not re-show on empty device read
         missing = DriverCheckResult(qualcomm_installed=False, mediatek_installed=False)
@@ -631,6 +648,199 @@ def test_double_confirm_flash_dialog_requires_only_checkbox(qapp: QApplication) 
         dlg.close()
         dlg.deleteLater()
         qapp.processEvents()
+
+
+# ================= LIVE QUICK-JUMP AUTOCOMPLETE DROPDOWN =================
+def test_quick_search_accent_insensitive_and_keyword_matching(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core import config_store as cs_mod
+    from ui.main_window import MainWindow, normalize_search_text
+
+    assert normalize_search_text("Cài đặt") == "cai dat"
+    assert normalize_search_text("Xoá App Rác ADB") == "xoa app rac adb"
+    assert normalize_search_text("Chuyển đổi ROM") == "chuyen doi rom"
+
+    orig_init = cs_mod.ConfigStore.__init__
+
+    def isolated_init(self, config_path=None):
+        orig_init(self, config_path=config_path or (tmp_path / "qs_match_config.json"))
+
+    monkeypatch.setattr(cs_mod.ConfigStore, "__init__", isolated_init)
+    monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
+    win = MainWindow()
+    try:
+        # "flash" returns Flash Direct & Quick Flash & Reboot
+        flash_pages = [m.page_index for m in win._match_quick_search("flash")]
+        assert flash_pages == [win.PAGE_FLASH, win.PAGE_QUICK_TOOLS]
+
+        # Accent-insensitive Vietnamese queries work in BOTH VI and EN modes
+        for lang in ("vi", "en"):
+            win._set_language(lang)
+            assert [m.page_index for m in win._match_quick_search("xoa")] == [win.PAGE_DEBLOAT]
+            assert [m.page_index for m in win._match_quick_search("chuyen")] == [win.PAGE_CONVERT]
+            assert [m.page_index for m in win._match_quick_search("cai dat")] == [win.PAGE_SETTINGS]
+
+        # Rich keyword search across all pages
+        keyword_expectations = {
+            "overview": win.PAGE_OVERVIEW,
+            "super.img": win.PAGE_CONVERT,
+            "payload": win.PAGE_CONVERT,
+            "cloud": win.PAGE_CLOUD_EXTRACT,
+            "ota": win.PAGE_CLOUD_EXTRACT,
+            "init_boot": win.PAGE_QUICK_TOOLS,
+            "edl": win.PAGE_QUICK_TOOLS,
+            "bloatware": win.PAGE_DEBLOAT,
+            "scrcpy": win.PAGE_SCRCPY,
+            "screen": win.PAGE_SCRCPY,
+            "vendor_boot": win.PAGE_VENDOR_BOOT,
+            "noavb": win.PAGE_VENDOR_BOOT,
+            "fstab": win.PAGE_VENDOR_BOOT,
+            "k100": win.PAGE_TOOLKIT,
+            "unlock": win.PAGE_TOOLKIT,
+            "root": win.PAGE_TOOLKIT,
+            "terminal": win.PAGE_TERMINAL,
+            "qualcomm": win.PAGE_TOOLS,
+            "mediatek": win.PAGE_TOOLS,
+            "lpmake": win.PAGE_TOOLS,
+            "dark": win.PAGE_SETTINGS,
+            "theme": win.PAGE_SETTINGS,
+        }
+        for query, expected_page in keyword_expectations.items():
+            matched_pages = [m.page_index for m in win._match_quick_search(query)]
+            assert expected_page in matched_pages, f"Expected {expected_page} for query {query!r}, got {matched_pages}"
+
+        assert win._match_quick_search("zzzz_no_matching_page_999") == []
+    finally:
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_quick_search_live_dropdown_navigation_esc_and_theme(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtGui import QColor
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QGraphicsDropShadowEffect
+
+    from core import config_store as cs_mod
+    from ui.main_window import MainWindow
+    from ui.theme import DARK_TOKENS, LIGHT_TOKENS, TOKENS as T
+
+    orig_init = cs_mod.ConfigStore.__init__
+
+    def isolated_init(self, config_path=None):
+        orig_init(self, config_path=config_path or (tmp_path / "qs_ui_config.json"))
+
+    monkeypatch.setattr(cs_mod.ConfigStore, "__init__", isolated_init)
+    monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
+    win = MainWindow()
+    try:
+        win.show()
+        qapp.processEvents()
+
+        # Dropdown never steals focus from _search_input
+        assert win._search_popup.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert win._search_popup.isHidden()
+
+        # Typing "flash" automatically opens live dropdown anchored beneath _search_box
+        win._search_input.setFocus()
+        qapp.processEvents()
+        win._search_input.setText("flash")
+        qapp.processEvents()
+
+        assert win._search_popup.isVisible()
+        assert win._search_popup.width() >= 280
+        assert win._search_popup.width() >= win._search_box.width()
+        box_bottom = win._search_box.mapTo(win, win._search_box.rect().bottomLeft()).y()
+        assert win._search_popup.y() >= box_bottom
+        assert [m.page_index for m in win._search_popup.matches()] == [
+            win.PAGE_FLASH,
+            win.PAGE_QUICK_TOOLS,
+        ]
+        assert win._search_popup.highlighted_index() == 0
+
+        # Down arrow moves highlight to Quick Flash & Reboot; Up moves back; Down + Enter jumps
+        QTest.keyClick(win._search_input, Qt.Key.Key_Down)
+        assert win._search_popup.highlighted_index() == 1
+        QTest.keyClick(win._search_input, Qt.Key.Key_Up)
+        assert win._search_popup.highlighted_index() == 0
+        QTest.keyClick(win._search_input, Qt.Key.Key_Down)
+        QTest.keyClick(win._search_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+
+        assert win._active_page_idx == win.PAGE_QUICK_TOOLS
+        assert win._search_input.text() == ""
+        assert win._search_popup.isHidden()
+
+        # Vietnamese unaccented "xoa" matches Debloater and Enter jumps directly to it
+        win._search_input.setFocus()
+        win._search_input.setText("xoa")
+        qapp.processEvents()
+        assert win._search_popup.isVisible()
+        assert [m.page_index for m in win._search_popup.matches()] == [win.PAGE_DEBLOAT]
+        QTest.keyClick(win._search_input, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert win._active_page_idx == win.PAGE_DEBLOAT
+        assert win._search_input.text() == ""
+        assert win._search_popup.isHidden()
+
+        # No-matches state shows clean empty row and Esc closes dropdown
+        win._search_input.setFocus()
+        win._search_input.setText("nonexistent_tool_xyz")
+        qapp.processEvents()
+        assert win._search_popup.isVisible()
+        assert win._search_popup.matches() == []
+        assert not win._search_popup._empty_row.isHidden()
+        assert win._search_popup._empty_lbl.text() == win.i18n.t("topbar.search_no_results")
+
+        QTest.keyClick(win._search_input, Qt.Key.Key_Escape)
+        qapp.processEvents()
+        assert win._search_popup.isHidden()
+
+        # Clicking _search_btn on empty input opens full tool list; clicking a row jumps immediately
+        win._search_input.clear()
+        win._search_btn.click()
+        qapp.processEvents()
+        assert win._search_popup.isVisible()
+        assert len(win._search_popup.matches()) == len(win.NAV_DEFS)
+
+        settings_row = next(
+            r for r in win._search_popup.rows() if r.match.page_index == win.PAGE_SETTINGS
+        )
+        QTest.mouseClick(settings_row, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert win._active_page_idx == win.PAGE_SETTINGS
+        assert win._search_popup.isHidden()
+
+        # Live Light <-> Dark theme re-theming updates popup shadow & QSS cleanly while open
+        win._search_input.setFocus()
+        win._search_input.setText("flash")
+        qapp.processEvents()
+        assert win._search_popup.isVisible()
+
+        win.set_theme_mode("dark")
+        qapp.processEvents()
+        assert T.is_dark is True
+        assert win._search_popup.isVisible()
+        assert DARK_TOKENS.panel_bg in qapp.styleSheet()
+        eff = win._search_popup.graphicsEffect()
+        assert isinstance(eff, QGraphicsDropShadowEffect)
+        assert eff.color() == QColor(*DARK_TOKENS.shadow_rgba)
+
+        win.set_theme_mode("light")
+        qapp.processEvents()
+        assert T.is_dark is False
+        assert LIGHT_TOKENS.panel_bg in qapp.styleSheet()
+        eff = win._search_popup.graphicsEffect()
+        assert isinstance(eff, QGraphicsDropShadowEffect)
+        assert eff.color() == QColor(*LIGHT_TOKENS.shadow_rgba)
+    finally:
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
 
 
 

@@ -46,6 +46,8 @@ DEFAULT_SCRCPY_API_URL = (
 @dataclass
 class AppSettings:
     language: str = "vi"
+    theme: str = "light"
+    sidebar_expanded: bool = False
     default_output_dir: str = ""
     extraction_concurrency: int = 4
     cleanup_logical_after_super: bool = True

@@ -32,7 +32,6 @@ from core.device_manager import DeviceStateStore
 from core.i18n import I18nManager
 from core.models import DeviceInfo
 from core.tool_manager import ToolManager
-from ui.icons import svg_icon, svg_pixmap
 from ui.theme import TOKENS as T
 from ui.widgets import (
     AlertBanner,
@@ -41,6 +40,8 @@ from ui.widgets import (
     StatusPill,
     escape_btn_text,
     set_dynamic_prop,
+    set_themed_icon,
+    set_themed_pixmap,
 )
 
 
@@ -104,20 +105,20 @@ class DebloatPage(QWidget):
         dev_hdr = QHBoxLayout()
         dev_hdr.setSpacing(8)
         dev_ic = QLabel()
-        dev_ic.setPixmap(svg_pixmap("sparkles", T.accent, size=16))
+        set_themed_pixmap(dev_ic, "sparkles", "accent", size=16)
         self._dev_title_lbl = QLabel()
         self._dev_title_lbl.setProperty("role", "sectionTitle")
         self._adb_pill = StatusPill("", "neutral", "smartphone")
 
         self._scan_btn = QPushButton()
         self._scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._scan_btn.setIcon(svg_icon("refresh", T.text_primary, size=14))
+        set_themed_icon(self._scan_btn, "refresh", "text_primary", size=14)
         self._scan_btn.clicked.connect(self.scan_packages)
 
         self._auto_debloat_btn = QPushButton()
         self._auto_debloat_btn.setProperty("variant", "primary")
         self._auto_debloat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._auto_debloat_btn.setIcon(svg_icon("sparkles", T.accent_on, size=14))
+        set_themed_icon(self._auto_debloat_btn, "sparkles", "accent_on", size=14)
         self._auto_debloat_btn.clicked.connect(self._on_auto_debloat_clicked)
 
         dev_hdr.addWidget(dev_ic)
@@ -136,7 +137,7 @@ class DebloatPage(QWidget):
         self._reboot_sys_btn = QPushButton()
         self._reboot_sys_btn.setProperty("variant", "subtle")
         self._reboot_sys_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._reboot_sys_btn.setIcon(svg_icon("power", T.success_fg, size=13))
+        set_themed_icon(self._reboot_sys_btn, "power", "success_fg", size=13)
         self._reboot_sys_btn.setVisible(False)
         self._reboot_sys_btn.clicked.connect(self.request_reboot_to_system.emit)
 
@@ -167,7 +168,7 @@ class DebloatPage(QWidget):
         self._select_bloat_btn = QPushButton()
         self._select_bloat_btn.setProperty("variant", "subtle")
         self._select_bloat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._select_bloat_btn.setIcon(svg_icon("sparkles", T.accent, size=13))
+        set_themed_icon(self._select_bloat_btn, "sparkles", "accent", size=13)
         self._select_bloat_btn.clicked.connect(self._select_safe_bloat_only)
 
         search_row.addWidget(self._search_input, 1)
@@ -245,20 +246,20 @@ class DebloatPage(QWidget):
         self._uninstall_btn = QPushButton()
         self._uninstall_btn.setProperty("variant", "danger")
         self._uninstall_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._uninstall_btn.setIcon(svg_icon("trash", T.danger_btn_on, size=14))
+        set_themed_icon(self._uninstall_btn, "trash", "danger_btn_on", size=14)
         self._uninstall_btn.clicked.connect(self._on_manual_uninstall_clicked)
 
         self._restore_btn = QPushButton()
         self._restore_btn.setProperty("variant", "primary")
         self._restore_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._restore_btn.setIcon(svg_icon("rotate_ccw", T.accent_on, size=14))
+        set_themed_icon(self._restore_btn, "rotate_ccw", "accent_on", size=14)
         self._restore_btn.setVisible(False)
         self._restore_btn.clicked.connect(self._on_restore_clicked)
 
         self._cancel_btn = QPushButton()
         self._cancel_btn.setProperty("variant", "danger")
         self._cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._cancel_btn.setIcon(svg_icon("square", T.danger_btn_on, size=13))
+        set_themed_icon(self._cancel_btn, "square", "danger_btn_on", size=13)
         self._cancel_btn.setVisible(False)
         self._cancel_btn.clicked.connect(self.cancel_active_jobs)
 

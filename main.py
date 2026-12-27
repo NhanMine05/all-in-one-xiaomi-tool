@@ -8,9 +8,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
+from core.config_store import ConfigStore
 from core.models import APP_NAME, APP_VERSION, IS_WINDOWS
 from ui.main_window import MainWindow
 from ui.styles import build_stylesheet
+from ui.theme import TOKENS as T
 
 
 def main() -> int:
@@ -34,6 +36,10 @@ def main() -> int:
         if base_font.pointSize() <= 0:
             base_font.setPointSize(10)
         app.setFont(base_font)
+
+    # Apply persisted theme mode (defaults to Light Cobalt Bento) before constructing UI
+    cfg = ConfigStore()
+    T.set_mode(getattr(cfg.settings, "theme", "light") or "light", notify=False)
     app.setStyleSheet(build_stylesheet())
 
     window = MainWindow()
@@ -45,7 +51,7 @@ def main() -> int:
         window.close()
         window.deleteLater()
         app.processEvents()
-        print(f"SMOKE_TEST_OK pages={page_count} version={APP_VERSION}")
+        print(f"SMOKE_TEST_OK pages={page_count} version={APP_VERSION} theme={T.current_mode}")
         return 0
 
     window.show()

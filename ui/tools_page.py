@@ -30,9 +30,8 @@ from core.tool_manager import (
     ToolDownloadWorker,
     ToolManager,
 )
-from ui.icons import svg_icon, svg_pixmap
-from ui.theme import TOKENS as T
-from ui.widgets import LogConsole, StatusPill, escape_btn_text
+from ui.theme import TOKENS as T, apply_card_shadow
+from ui.widgets import LogConsole, StatusPill, escape_btn_text, set_themed_icon, set_themed_pixmap
 
 
 class ToolsPage(QWidget):
@@ -76,25 +75,25 @@ class ToolsPage(QWidget):
 
         self._rescan_btn = QPushButton()
         self._rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._rescan_btn.setIcon(svg_icon("refresh", T.text_primary, size=14))
+        set_themed_icon(self._rescan_btn, "refresh", "text_primary", size=14)
         self._rescan_btn.clicked.connect(lambda: self.refresh_statuses(probe_versions=True))
 
         self._download_all_btn = QPushButton()
         self._download_all_btn.setProperty("variant", "primary")
         self._download_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._download_all_btn.setIcon(svg_icon("download", T.accent_on, size=14))
+        set_themed_icon(self._download_all_btn, "download", "accent_on", size=14)
         self._download_all_btn.clicked.connect(self._download_all_missing)
 
         self._import_sys_btn = QPushButton()
         self._import_sys_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._import_sys_btn.setIcon(svg_icon("folder", T.accent, size=14))
+        set_themed_icon(self._import_sys_btn, "folder", "accent", size=14)
         self._import_sys_btn.setVisible(False)
         self._import_sys_btn.clicked.connect(self._import_system_platform_tools)
 
         self._cancel_dl_btn = QPushButton()
         self._cancel_dl_btn.setProperty("variant", "danger")
         self._cancel_dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._cancel_dl_btn.setIcon(svg_icon("square", T.danger_btn_on, size=13))
+        set_themed_icon(self._cancel_dl_btn, "square", "danger_btn_on", size=13)
         self._cancel_dl_btn.setVisible(False)
         self._cancel_dl_btn.clicked.connect(self._cancel_downloads)
 
@@ -131,20 +130,19 @@ class ToolsPage(QWidget):
         for key, title in tool_titles:
             panel = QFrame()
             panel.setProperty("panel", True)
+            apply_card_shadow(panel, blur=16, y_offset=4)
             p_lay = QVBoxLayout(panel)
-            p_lay.setContentsMargins(14, 12, 14, 12)
+            p_lay.setContentsMargins(16, 14, 16, 14)
             p_lay.setSpacing(8)
 
             top_row = QHBoxLayout()
             top_row.setSpacing(10)
 
             ic_lbl = QLabel()
-            ic_lbl.setFixedSize(32, 32)
+            ic_lbl.setFixedSize(36, 36)
             ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            ic_lbl.setPixmap(svg_pixmap("tools", T.accent, size=17))
-            ic_lbl.setStyleSheet(
-                f"background-color: {T.well_bg}; border: 1px solid {T.border}; border-radius: 7px;"
-            )
+            ic_lbl.setProperty("iconBadge", "accent")
+            set_themed_pixmap(ic_lbl, "tools", "accent", size=17)
 
             info_col = QVBoxLayout()
             info_col.setSpacing(2)
@@ -173,12 +171,12 @@ class ToolsPage(QWidget):
 
             dl_btn = QPushButton()
             dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            dl_btn.setIcon(svg_icon("download", T.text_primary, size=14))
+            set_themed_icon(dl_btn, "download", "text_primary", size=14)
             dl_btn.clicked.connect(lambda _=False, k=key: self._start_download([k]))
 
             browse_btn = QPushButton()
             browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            browse_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+            set_themed_icon(browse_btn, "folder", "text_primary", size=14)
             browse_btn.clicked.connect(lambda _=False, k=key: self._browse_override(k))
 
             reset_btn = QPushButton()
@@ -240,20 +238,19 @@ class ToolsPage(QWidget):
         # Qualcomm & MediaTek USB Drivers Panel
         drv_panel = QFrame()
         drv_panel.setProperty("panel", True)
+        apply_card_shadow(drv_panel, blur=16, y_offset=4)
         drv_lay = QVBoxLayout(drv_panel)
-        drv_lay.setContentsMargins(14, 12, 14, 12)
+        drv_lay.setContentsMargins(16, 14, 16, 14)
         drv_lay.setSpacing(8)
 
         drv_top = QHBoxLayout()
         drv_top.setSpacing(10)
 
         drv_ic = QLabel()
-        drv_ic.setFixedSize(32, 32)
+        drv_ic.setFixedSize(36, 36)
         drv_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        drv_ic.setPixmap(svg_pixmap("usb", T.accent, size=17))
-        drv_ic.setStyleSheet(
-            f"background-color: {T.well_bg}; border: 1px solid {T.border}; border-radius: 7px;"
-        )
+        drv_ic.setProperty("iconBadge", "accent")
+        set_themed_pixmap(drv_ic, "usb", "accent", size=17)
 
         drv_info_col = QVBoxLayout()
         drv_info_col.setSpacing(3)
@@ -268,18 +265,18 @@ class ToolsPage(QWidget):
         self._drv_check_btn = QPushButton()
         self._drv_check_btn.setProperty("variant", "subtle")
         self._drv_check_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._drv_check_btn.setIcon(svg_icon("refresh", T.text_secondary, size=13))
+        set_themed_icon(self._drv_check_btn, "refresh", "text_secondary", size=13)
         self._drv_check_btn.clicked.connect(self.check_drivers_requested.emit)
 
         self._drv_install_btn = QPushButton()
         self._drv_install_btn.setProperty("variant", "primary")
         self._drv_install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._drv_install_btn.setIcon(svg_icon("download", T.accent_on, size=13))
+        set_themed_icon(self._drv_install_btn, "download", "accent_on", size=13)
         self._drv_install_btn.clicked.connect(self.install_drivers_requested.emit)
 
         self._drv_update_btn = QPushButton()
         self._drv_update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._drv_update_btn.setIcon(svg_icon("external_link", T.text_primary, size=13))
+        set_themed_icon(self._drv_update_btn, "external_link", "text_primary", size=13)
         self._drv_update_btn.clicked.connect(self.open_driver_url_requested.emit)
 
         drv_top.addWidget(drv_ic, 0, Qt.AlignmentFlag.AlignTop)

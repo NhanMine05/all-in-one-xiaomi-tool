@@ -23,15 +23,15 @@ from PySide6.QtWidgets import (
 from core.config_store import ConfigStore
 from core.i18n import I18nManager
 from core.models import APP_NAME, APP_VERSION
-from ui.icons import svg_icon, svg_pixmap
-from ui.theme import TOKENS as T
-from ui.widgets import StatusPill, WrappedCheckBox
+from ui.theme import TOKENS as T, apply_card_shadow
+from ui.widgets import StatusPill, WrappedCheckBox, set_themed_icon, set_themed_pixmap
 
 
 class SettingsPage(QWidget):
-    """Configures UI language, default output path, extraction threads, and tool release URLs."""
+    """Configures UI appearance, language, default output path, extraction threads, and tool URLs."""
 
     language_changed = Signal(str)
+    theme_changed = Signal(str)
     settings_saved = Signal()
 
     def __init__(
@@ -64,13 +64,29 @@ class SettingsPage(QWidget):
         # ---- General Section ----
         gen_panel = QFrame()
         gen_panel.setProperty("panel", True)
+        apply_card_shadow(gen_panel, blur=18, y_offset=4)
         gen_lay = QVBoxLayout(gen_panel)
-        gen_lay.setContentsMargins(16, 14, 16, 14)
+        gen_lay.setContentsMargins(18, 16, 18, 16)
         gen_lay.setSpacing(10)
 
         self._gen_title_lbl = QLabel()
         self._gen_title_lbl.setProperty("role", "sectionTitle")
         gen_lay.addWidget(self._gen_title_lbl)
+
+        # Appearance Theme row (Light / Dark)
+        theme_row = QHBoxLayout()
+        self._theme_lbl = QLabel()
+        self._theme_lbl.setProperty("role", "secondary")
+        self._theme_combo = QComboBox()
+        self._theme_combo.addItem("", "light")
+        self._theme_combo.addItem("", "dark")
+        t_idx = self._theme_combo.findData(getattr(self.config_store.settings, "theme", "light"))
+        if t_idx >= 0:
+            self._theme_combo.setCurrentIndex(t_idx)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
+        theme_row.addWidget(self._theme_lbl, 1)
+        theme_row.addWidget(self._theme_combo)
+        gen_lay.addLayout(theme_row)
 
         # Language row
         lang_row = QHBoxLayout()
@@ -96,7 +112,7 @@ class SettingsPage(QWidget):
         self._out_edit.setProperty("mono", True)
         self._out_browse_btn = QPushButton()
         self._out_browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._out_browse_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._out_browse_btn, "folder", "text_primary", size=14)
         self._out_browse_btn.clicked.connect(self._browse_default_output)
         out_row.addWidget(self._out_edit, 1)
         out_row.addWidget(self._out_browse_btn)
@@ -123,6 +139,7 @@ class SettingsPage(QWidget):
         # ---- External URLs Section ----
         urls_panel = QFrame()
         urls_panel.setProperty("panel", True)
+        apply_card_shadow(urls_panel, blur=18, y_offset=4)
         u_lay = QVBoxLayout(urls_panel)
         u_lay.setContentsMargins(16, 14, 16, 14)
         u_lay.setSpacing(8)
@@ -184,11 +201,9 @@ class SettingsPage(QWidget):
         s_hdr = QHBoxLayout()
         s_hdr.setSpacing(8)
         s_ic = QLabel()
-        s_ic.setPixmap(svg_pixmap("shield_check", T.success_fg, size=18))
+        set_themed_pixmap(s_ic, "shield_check", "success_fg", size=18)
         self._safety_title_lbl = QLabel()
-        self._safety_title_lbl.setStyleSheet(
-            f"background: transparent; border: none; color: {T.success_fg}; font-size: 14px; font-weight: 600;"
-        )
+        self._safety_title_lbl.setProperty("role", "success")
         s_hdr.addWidget(s_ic)
         s_hdr.addWidget(self._safety_title_lbl, 1)
         s_lay.addLayout(s_hdr)
@@ -219,6 +234,19 @@ class SettingsPage(QWidget):
         scroll.setWidget(wrapper)
         outer.addWidget(scroll)
 
+    def apply_theme(self) -> None:
+        for b_lbl in self._safety_bullets:
+            b_lbl.setStyleSheet(
+                f"background: transparent; border: none; color: {T.text_primary}; font-size: 12px;"
+            )
+
+    def sync_theme_combo(self, mode: str) -> None:
+        self._theme_combo.blockSignals(True)
+        idx = self._theme_combo.findData(mode)
+        if idx >= 0:
+            self._theme_combo.setCurrentIndex(idx)
+        self._theme_combo.blockSignals(False)
+
     def sync_language_combo(self, lang: str) -> None:
         self._lang_combo.blockSignals(True)
         idx = self._lang_combo.findData(lang)
@@ -232,6 +260,9 @@ class SettingsPage(QWidget):
     def retranslate(self) -> None:
         t = self.i18n.t
         self._gen_title_lbl.setText(t("settings.general_section"))
+        self._theme_lbl.setText(t("settings.theme_label"))
+        self._theme_combo.setItemText(0, t("settings.theme_light"))
+        self._theme_combo.setItemText(1, t("settings.theme_dark"))
         self._lang_lbl.setText(t("settings.language_label"))
         self._out_lbl.setText(t("settings.default_output_label"))
         self._out_browse_btn.setText(t("common.browse"))
@@ -250,6 +281,11 @@ class SettingsPage(QWidget):
         self._safety_bullets[0].setText(f"• {t('settings.safety_p1')}")
         self._safety_bullets[1].setText(f"• {t('settings.safety_p2')}")
         self._safety_bullets[2].setText(f"• {t('settings.safety_p3')}")
+
+    def _on_theme_combo_changed(self) -> None:
+        mode = self._theme_combo.currentData()
+        if mode:
+            self.theme_changed.emit(mode)
 
     def _on_lang_combo_changed(self) -> None:
         lang = self._lang_combo.currentData()

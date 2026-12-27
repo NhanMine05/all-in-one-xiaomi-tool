@@ -33,7 +33,6 @@ from core.flasher import (
 from core.i18n import I18nManager
 from core.models import DeviceInfo, RebootTarget, SlotTarget, format_bytes
 from core.tool_manager import ToolManager
-from ui.icons import svg_icon, svg_pixmap
 from ui.theme import TOKENS as T
 from ui.widgets import (
     AlertBanner,
@@ -41,6 +40,8 @@ from ui.widgets import (
     StatusPill,
     escape_btn_text,
     set_dynamic_prop,
+    set_themed_icon,
+    set_themed_pixmap,
 )
 
 
@@ -68,26 +69,24 @@ class QuickImgDropZone(QFrame):
         empty_lay.setSpacing(12)
 
         ic_lbl = QLabel()
-        ic_lbl.setFixedSize(34, 34)
+        ic_lbl.setFixedSize(36, 36)
         ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ic_lbl.setPixmap(svg_pixmap("upload", T.accent, size=20))
-        ic_lbl.setStyleSheet(
-            f"background-color: {T.accent_soft_bg}; border: 1px solid {T.accent_soft_border}; border-radius: 8px;"
-        )
+        ic_lbl.setProperty("iconBadge", "accent")
+        set_themed_pixmap(ic_lbl, "upload", "accent", size=20)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
         self._title_lbl = QLabel()
-        self._title_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {T.text_primary};")
+        self._title_lbl.setProperty("role", "sectionTitle")
         self._subtitle_lbl = QLabel()
-        self._subtitle_lbl.setStyleSheet(f"font-size: 12px; color: {T.text_secondary};")
+        self._subtitle_lbl.setProperty("role", "secondary")
         self._subtitle_lbl.setWordWrap(True)
         text_col.addWidget(self._title_lbl)
         text_col.addWidget(self._subtitle_lbl)
 
         self._pick_btn = QPushButton()
         self._pick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._pick_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._pick_btn, "folder", "text_primary", size=14)
         self._pick_btn.clicked.connect(self._browse)
 
         empty_lay.addWidget(ic_lbl)
@@ -102,27 +101,23 @@ class QuickImgDropZone(QFrame):
         loaded_lay.setSpacing(12)
 
         loaded_ic = QLabel()
-        loaded_ic.setFixedSize(34, 34)
+        loaded_ic.setFixedSize(36, 36)
         loaded_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        loaded_ic.setPixmap(svg_pixmap("file_check", T.success_fg, size=18))
-        loaded_ic.setStyleSheet(
-            f"background-color: {T.success_bg}; border: 1px solid {T.success_border}; border-radius: 8px;"
-        )
+        loaded_ic.setProperty("iconBadge", "success")
+        set_themed_pixmap(loaded_ic, "file_check", "success_fg", size=18)
 
         info_col = QVBoxLayout()
         info_col.setSpacing(2)
         self._file_name_lbl = QLabel()
-        self._file_name_lbl.setStyleSheet(
-            f"font-family: {T.font_mono}; font-size: 12px; font-weight: 600; color: {T.text_primary};"
-        )
+        self._file_name_lbl.setProperty("role", "mono")
         self._file_path_lbl = QLabel()
-        self._file_path_lbl.setStyleSheet(f"font-size: 12px; color: {T.text_muted};")
+        self._file_path_lbl.setProperty("role", "muted")
         info_col.addWidget(self._file_name_lbl)
         info_col.addWidget(self._file_path_lbl)
 
         self._change_btn = QPushButton()
         self._change_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._change_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._change_btn, "folder", "text_primary", size=14)
         self._change_btn.clicked.connect(self._browse)
 
         loaded_lay.addWidget(loaded_ic)
@@ -259,14 +254,14 @@ class QuickToolsPage(QWidget):
         rb_hdr = QHBoxLayout()
         rb_hdr.setSpacing(8)
         rb_ic = QLabel()
-        rb_ic.setPixmap(svg_pixmap("power", T.accent, size=16))
+        set_themed_pixmap(rb_ic, "power", "accent", size=16)
         self._reboot_title_lbl = QLabel()
         self._reboot_title_lbl.setProperty("role", "sectionTitle")
         self._transport_pill = StatusPill("", "neutral", "smartphone")
         self._refresh_dev_btn = QPushButton()
         self._refresh_dev_btn.setProperty("variant", "subtle")
         self._refresh_dev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._refresh_dev_btn.setIcon(svg_icon("refresh", T.text_secondary, size=13))
+        set_themed_icon(self._refresh_dev_btn, "refresh", "text_secondary", size=13)
         self._refresh_dev_btn.clicked.connect(self.request_device_read.emit)
 
         rb_hdr.addWidget(rb_ic)
@@ -292,16 +287,16 @@ class QuickToolsPage(QWidget):
         rb_btn_row.setSpacing(8)
         self._reboot_buttons: Dict[RebootTarget, QPushButton] = {}
         btn_specs = [
-            (RebootTarget.SYSTEM, "power", T.success_fg),
-            (RebootTarget.BOOTLOADER, "flash", T.accent),
-            (RebootTarget.FASTBOOTD, "layers", T.info_fg),
-            (RebootTarget.RECOVERY, "shield_check", T.text_primary),
-            (RebootTarget.EDL, "cpu", T.warning_fg),
+            (RebootTarget.SYSTEM, "power", "success_fg"),
+            (RebootTarget.BOOTLOADER, "flash", "accent"),
+            (RebootTarget.FASTBOOTD, "layers", "info_fg"),
+            (RebootTarget.RECOVERY, "shield_check", "text_primary"),
+            (RebootTarget.EDL, "cpu", "warning_fg"),
         ]
-        for target, icon_name, color in btn_specs:
+        for target, icon_name, color_tok in btn_specs:
             btn = QPushButton()
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setIcon(svg_icon(icon_name, color, size=14))
+            set_themed_icon(btn, icon_name, color_tok, size=14)
             btn.clicked.connect(lambda _=False, tg=target: self.trigger_reboot(tg))
             rb_btn_row.addWidget(btn, 1)
             self._reboot_buttons[target] = btn
@@ -323,7 +318,7 @@ class QuickToolsPage(QWidget):
         fl_hdr = QHBoxLayout()
         fl_hdr.setSpacing(8)
         fl_ic = QLabel()
-        fl_ic.setPixmap(svg_pixmap("flash", T.accent, size=16))
+        set_themed_pixmap(fl_ic, "flash", "accent", size=16)
         self._flash_title_lbl = QLabel()
         self._flash_title_lbl.setProperty("role", "sectionTitle")
         self._flash_state_pill = StatusPill("", "neutral", "flash")
@@ -405,13 +400,13 @@ class QuickToolsPage(QWidget):
         self._flash_btn = QPushButton()
         self._flash_btn.setProperty("variant", "primary")
         self._flash_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._flash_btn.setIcon(svg_icon("flash", T.accent_on, size=15))
+        set_themed_icon(self._flash_btn, "flash", "accent_on", size=15)
         self._flash_btn.clicked.connect(self._on_flash_clicked)
 
         self._abort_btn = QPushButton()
         self._abort_btn.setProperty("variant", "danger")
         self._abort_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._abort_btn.setIcon(svg_icon("square", T.danger_btn_on, size=14))
+        set_themed_icon(self._abort_btn, "square", "danger_btn_on", size=14)
         self._abort_btn.setVisible(False)
         self._abort_btn.clicked.connect(self._flash_ctrl.abort)
 

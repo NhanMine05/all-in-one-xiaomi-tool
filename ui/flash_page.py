@@ -50,6 +50,8 @@ from ui.widgets import (
     LogConsole,
     StatusPill,
     set_dynamic_prop,
+    set_themed_icon,
+    set_themed_pixmap,
 )
 
 
@@ -193,7 +195,7 @@ class FlashPage(QWidget):
         self._rom_path_input.setAcceptDrops(False)
         self._rom_browse_btn = QPushButton()
         self._rom_browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._rom_browse_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._rom_browse_btn, "folder", "text_primary", size=14)
         self._rom_browse_btn.clicked.connect(self._browse_rom_folder)
         rom_row.addWidget(self._rom_path_input, 1)
         rom_row.addWidget(self._rom_browse_btn)
@@ -327,12 +329,12 @@ class FlashPage(QWidget):
 
         dev_hdr = QHBoxLayout()
         dev_icon = QLabel()
-        dev_icon.setPixmap(svg_pixmap("smartphone", T.accent, size=16))
+        set_themed_pixmap(dev_icon, "smartphone", "accent", size=16)
         self._dev_title_lbl = QLabel()
         self._dev_title_lbl.setProperty("role", "sectionTitle")
         self._read_dev_btn = QPushButton()
         self._read_dev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._read_dev_btn.setIcon(svg_icon("refresh", T.text_primary, size=14))
+        set_themed_icon(self._read_dev_btn, "refresh", "text_primary", size=14)
         self._read_dev_btn.clicked.connect(self.request_device_read.emit)
         dev_hdr.addWidget(dev_icon)
         dev_hdr.addWidget(self._dev_title_lbl, 1)
@@ -355,7 +357,7 @@ class FlashPage(QWidget):
         self._reboot_fb_btn = QPushButton()
         self._reboot_fb_btn.setProperty("variant", "primary")
         self._reboot_fb_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._reboot_fb_btn.setIcon(svg_icon("flash", T.accent_on, size=13))
+        set_themed_icon(self._reboot_fb_btn, "flash", "accent_on", size=13)
         self._reboot_fb_btn.clicked.connect(self.request_reboot_to_fastboot.emit)
         adb_box_lay.addWidget(self._dev_adb_lbl, 1)
         adb_box_lay.addWidget(self._reboot_fb_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -403,7 +405,7 @@ class FlashPage(QWidget):
 
         chk_hdr = QHBoxLayout()
         shield_ic = QLabel()
-        shield_ic.setPixmap(svg_pixmap("shield_check", T.success_fg, size=16))
+        set_themed_pixmap(shield_ic, "shield_check", "success_fg", size=16)
         self._preflight_title_lbl = QLabel()
         self._preflight_title_lbl.setProperty("role", "sectionTitle")
         chk_hdr.addWidget(shield_ic)
@@ -423,7 +425,7 @@ class FlashPage(QWidget):
             self._check_rows[key] = (lbl, pill)
 
         self._blocked_hint_lbl = QLabel()
-        self._blocked_hint_lbl.setStyleSheet(f"color: {T.warning_fg}; font-size: 12px;")
+        self._blocked_hint_lbl.setProperty("role", "warning")
         self._blocked_hint_lbl.setWordWrap(True)
         chk_lay.addWidget(self._blocked_hint_lbl)
 
@@ -433,14 +435,14 @@ class FlashPage(QWidget):
         self._start_flash_btn = QPushButton()
         self._start_flash_btn.setProperty("variant", "primary")
         self._start_flash_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._start_flash_btn.setIcon(svg_icon("flash", T.accent_on, size=15))
+        set_themed_icon(self._start_flash_btn, "flash", "accent_on", size=15)
         self._start_flash_btn.setEnabled(False)
         self._start_flash_btn.clicked.connect(self._on_start_flash_clicked)
 
         self._abort_btn = QPushButton()
         self._abort_btn.setProperty("variant", "danger")
         self._abort_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._abort_btn.setIcon(svg_icon("square", T.danger_btn_on, size=14))
+        set_themed_icon(self._abort_btn, "square", "danger_btn_on", size=14)
         self._abort_btn.setVisible(False)
         self._abort_btn.clicked.connect(self._on_abort_clicked)
 
@@ -545,6 +547,12 @@ class FlashPage(QWidget):
         self._refresh_rom_summary()
         self._refresh_device_view()
         self._refresh_preflight()
+
+    def apply_theme(self) -> None:
+        self._radio_clean.setStyleSheet(f"font-weight: 600; color: {T.danger_fg};")
+        self._on_flash_mode_changed()
+        if hasattr(self, "_refresh_device_ui"):
+            self._refresh_device_ui()
 
     def is_busy(self) -> bool:
         return self._controller.is_running

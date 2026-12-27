@@ -37,14 +37,15 @@ from core.scrcpy_manager import (
     format_scrcpy_preview,
 )
 from core.tool_manager import ToolDownloadWorker, ToolManager
-from ui.icons import svg_icon, svg_pixmap
-from ui.theme import TOKENS as T
+from ui.theme import TOKENS as T, apply_card_shadow
 from ui.widgets import (
     AlertBanner,
     LogConsole,
     StatusPill,
     WrappedCheckBox,
     escape_btn_text,
+    set_themed_icon,
+    set_themed_pixmap,
 )
 
 
@@ -82,6 +83,13 @@ class ScrcpyPage(QWidget):
                 self._device_info = self.device_store.device_info
         self.retranslate()
 
+    def apply_theme(self) -> None:
+        self._preview_val.setStyleSheet(
+            f"background-color: {T.well_bg}; border: 1px solid {T.border}; "
+            f"border-radius: {T.radius_sm}px; padding: 7px 9px; "
+            f"font-family: {T.font_mono}; font-size: 11px; color: {T.text_secondary};"
+        )
+
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -101,14 +109,15 @@ class ScrcpyPage(QWidget):
         # ================= 1. DEVICE & LAUNCH PANEL =================
         dev_panel = QFrame()
         dev_panel.setProperty("panel", True)
+        apply_card_shadow(dev_panel, blur=16, y_offset=4)
         dp_lay = QVBoxLayout(dev_panel)
-        dp_lay.setContentsMargins(14, 12, 14, 12)
+        dp_lay.setContentsMargins(16, 14, 16, 14)
         dp_lay.setSpacing(8)
 
         dev_hdr = QHBoxLayout()
         dev_hdr.setSpacing(8)
         dev_ic = QLabel()
-        dev_ic.setPixmap(svg_pixmap("monitor", T.accent, size=17))
+        set_themed_pixmap(dev_ic, "monitor", "accent", size=17)
         self._dev_title_lbl = QLabel()
         self._dev_title_lbl.setProperty("role", "sectionTitle")
 
@@ -117,26 +126,26 @@ class ScrcpyPage(QWidget):
 
         self._reboot_sys_btn = QPushButton()
         self._reboot_sys_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._reboot_sys_btn.setIcon(svg_icon("power", T.accent, size=14))
+        set_themed_icon(self._reboot_sys_btn, "power", "accent", size=14)
         self._reboot_sys_btn.setVisible(False)
         self._reboot_sys_btn.clicked.connect(self.request_reboot_to_system.emit)
 
         self._dl_scrcpy_btn = QPushButton()
         self._dl_scrcpy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._dl_scrcpy_btn.setIcon(svg_icon("download", T.text_primary, size=14))
+        set_themed_icon(self._dl_scrcpy_btn, "download", "text_primary", size=14)
         self._dl_scrcpy_btn.setVisible(False)
         self._dl_scrcpy_btn.clicked.connect(self._download_scrcpy)
 
         self._start_btn = QPushButton()
         self._start_btn.setProperty("variant", "primary")
         self._start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._start_btn.setIcon(svg_icon("play", T.accent_on, size=14))
+        set_themed_icon(self._start_btn, "play", "accent_on", size=14)
         self._start_btn.clicked.connect(self._on_start_clicked)
 
         self._stop_btn = QPushButton()
         self._stop_btn.setProperty("variant", "danger")
         self._stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._stop_btn.setIcon(svg_icon("square", T.danger_btn_on, size=13))
+        set_themed_icon(self._stop_btn, "square", "danger_btn_on", size=13)
         self._stop_btn.setVisible(False)
         self._stop_btn.clicked.connect(self._on_stop_clicked)
 
@@ -245,7 +254,7 @@ class ScrcpyPage(QWidget):
         self._record_edit.textChanged.connect(self._update_preview)
         self._record_browse_btn = QPushButton()
         self._record_browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._record_browse_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._record_browse_btn, "folder", "text_primary", size=14)
         self._record_browse_btn.clicked.connect(self._browse_record_file)
         self._record_clear_btn = QPushButton()
         self._record_clear_btn.setProperty("variant", "subtle")
@@ -273,11 +282,7 @@ class ScrcpyPage(QWidget):
         self._preview_val.setProperty("role", "monoMuted")
         self._preview_val.setWordWrap(True)
         self._preview_val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._preview_val.setStyleSheet(
-            f"background-color: {T.well_bg}; border: 1px solid {T.border}; "
-            f"border-radius: {T.radius_sm}px; padding: 7px 9px; "
-            f"font-family: {T.font_mono}; font-size: 11px; color: {T.text_secondary};"
-        )
+        self.apply_theme()
         vp_lay.addWidget(self._preview_lbl)
         vp_lay.addWidget(self._preview_val)
         vp_lay.addStretch(1)

@@ -202,6 +202,50 @@ SVG_PATHS: Dict[str, str] = {
         '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>'
         '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
     ),
+    "grid": (
+        '<rect x="3" y="3" width="7" height="7" rx="1.8"/>'
+        '<rect x="14" y="3" width="7" height="7" rx="1.8"/>'
+        '<rect x="14" y="14" width="7" height="7" rx="1.8"/>'
+        '<rect x="3" y="14" width="7" height="7" rx="1.8"/>'
+    ),
+    "sun": (
+        '<circle cx="12" cy="12" r="4"/>'
+        '<line x1="12" y1="2" x2="12" y2="4"/>'
+        '<line x1="12" y1="20" x2="12" y2="22"/>'
+        '<line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/>'
+        '<line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/>'
+        '<line x1="2" y1="12" x2="4" y2="12"/>'
+        '<line x1="20" y1="12" x2="22" y2="12"/>'
+        '<line x1="6.34" y1="17.66" x2="4.93" y2="19.07"/>'
+        '<line x1="19.07" y1="4.93" x2="17.66" y2="6.34"/>'
+    ),
+    "moon": (
+        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'
+    ),
+    "panel_left_open": (
+        '<rect x="3" y="3" width="18" height="18" rx="3"/>'
+        '<line x1="9" y1="3" x2="9" y2="21"/>'
+        '<polyline points="13 9 16 12 13 15"/>'
+    ),
+    "panel_left_close": (
+        '<rect x="3" y="3" width="18" height="18" rx="3"/>'
+        '<line x1="9" y1="3" x2="9" y2="21"/>'
+        '<polyline points="16 9 13 12 16 15"/>'
+    ),
+    "chevron_right": (
+        '<polyline points="9 18 15 12 9 6"/>'
+    ),
+    "lock": (
+        '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>'
+        '<path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
+    ),
+    "unlock": (
+        '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>'
+        '<path d="M7 11V7a5 5 0 0 1 9.9-1"/>'
+    ),
+    "activity": (
+        '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'
+    ),
 }
 
 

@@ -115,7 +115,7 @@ def _make_panel(title: str, subtitle: str = "") -> Tuple[QFrame, QVBoxLayout]:
     if subtitle:
         s = QLabel(subtitle)
         s.setWordWrap(True)
-        s.setStyleSheet(f"color: {T.text_secondary}; font-size: 12px;")
+        s.setProperty("role", "secondary")
         lay.addWidget(s)
     return frame, lay
 
@@ -161,7 +161,7 @@ class ToolkitPage(QWidget):
             "Thiết bị: (Chưa quét)   |   Dòng máy: -   |   Phiên bản: -   |   su: -   |   Khóa: -   |   Root mode: 98260"
         )
         self._status_lbl.setWordWrap(True)
-        self._status_lbl.setStyleSheet(f"color: {T.accent}; font-weight: 600; font-size: 12px;")
+        self._status_lbl.setProperty("role", "accent")
         hl.addWidget(self._status_lbl)
 
         grid = QGridLayout()
@@ -183,14 +183,14 @@ class ToolkitPage(QWidget):
         grid.addWidget(self._version_combo, 1, 1)
 
         self._rootmode_lbl = QLabel("Cách lấy quyền: 98260")
-        self._rootmode_lbl.setStyleSheet(f"color: {T.text_secondary}; font-size: 12px;")
+        self._rootmode_lbl.setProperty("role", "secondary")
         grid.addWidget(self._rootmode_lbl, 1, 2)
 
         hl.addLayout(grid)
 
         self._profile_notes = QLabel("")
         self._profile_notes.setWordWrap(True)
-        self._profile_notes.setStyleSheet(f"color: {T.text_secondary}; font-size: 11px;")
+        self._profile_notes.setProperty("role", "muted")
         hl.addWidget(self._profile_notes)
         root.addWidget(hdr)
 
@@ -205,7 +205,7 @@ class ToolkitPage(QWidget):
         # ---- Stop bar + LogConsole ----
         stop_row = QHBoxLayout()
         self._task_state_lbl = QLabel("Sẵn sàng")
-        self._task_state_lbl.setStyleSheet(f"color: {T.text_secondary}; font-size: 12px;")
+        self._task_state_lbl.setProperty("role", "secondary")
         self._stop_btn = QPushButton("Dừng tác vụ")
         self._stop_btn.setProperty("variant", "danger")
         self._stop_btn.setEnabled(False)

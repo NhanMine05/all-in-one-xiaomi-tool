@@ -1,4 +1,4 @@
-"""Reusable custom PySide6 widgets designed for the Dark Operate Workbench."""
+"""Reusable custom PySide6 widgets for the Light & Dark Cobalt Bento Workbench."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDragLeaveEvent,
     QDropEvent,
+    QFont,
+    QLinearGradient,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -20,6 +22,7 @@ from PySide6.QtGui import (
     QTextCursor,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
@@ -27,6 +30,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -43,7 +47,7 @@ from core.i18n import I18nManager
 from core.log_sanitizer import process_log_line
 from core.models import format_bytes
 from ui.icons import svg_icon, svg_pixmap
-from ui.theme import TOKENS as T
+from ui.theme import TOKENS as T, apply_card_shadow
 
 
 class BlockWheelOnInputsFilter(QObject):
@@ -75,17 +79,76 @@ def set_dynamic_prop(widget: QWidget, name: str, value) -> None:
     widget.update()
 
 
+def set_themed_icon(
+    button: QAbstractButton,
+    icon_name: str,
+    color_token: str = "text_primary",
+    size: int = 14,
+) -> None:
+    """Assign a vector icon tied to a semantic token so theme switches re-tint it automatically."""
+    button.setProperty("_themed_icon", (icon_name, color_token, size))
+    button.setIcon(svg_icon(icon_name, getattr(T, color_token), size=size))
+
+
+def set_themed_pixmap(
+    label: QLabel,
+    icon_name: str,
+    color_token: str = "accent",
+    size: int = 16,
+) -> None:
+    """Assign a vector pixmap tied to a semantic token so theme switches re-tint it automatically."""
+    label.setProperty("_themed_pixmap", (icon_name, color_token, size))
+    label.setPixmap(svg_pixmap(icon_name, getattr(T, color_token), size=size))
+
+
+def refresh_widget_tree_theme(root: QWidget) -> None:
+    """Walk widget hierarchy to refresh themed icons, pixmaps, shadows, and custom widgets."""
+    all_widgets = [root] + root.findChildren(QWidget)
+    for w in all_widgets:
+        # Refresh auto-tracked button icons
+        if isinstance(w, QAbstractButton):
+            spec = w.property("_themed_icon")
+            if isinstance(spec, tuple) and len(spec) == 3:
+                icon_name, token_name, size = spec
+                w.setIcon(svg_icon(icon_name, getattr(T, token_name), size=size))
+        # Refresh auto-tracked label pixmaps
+        elif isinstance(w, QLabel):
+            spec = w.property("_themed_pixmap")
+            if isinstance(spec, tuple) and len(spec) == 3:
+                icon_name, token_name, size = spec
+                w.setPixmap(svg_pixmap(icon_name, getattr(T, token_name), size=size))
+
+        # Refresh card drop shadows
+        eff = w.graphicsEffect()
+        if isinstance(eff, QGraphicsDropShadowEffect):
+            r, g, b, a = T.shadow_rgba
+            eff.setColor(QColor(r, g, b, a))
+
+        # Invoke custom apply_theme() hooks on pages/widgets (skip root to avoid recursion)
+        if w is not root and hasattr(w, "apply_theme") and callable(w.apply_theme):
+            w.apply_theme()
+
+        # Trigger repaint on custom-painted views
+        if isinstance(w, (PartitionStorageBar, SemiCircleGauge, PipelineStackGraphic, StorageCapacityBar)):
+            w.update()
+        elif isinstance(w, CheckableHeaderView):
+            w.viewport().update()
+
+
 class StatusPill(QFrame):
     """Compact semantic status badge with crisp SVG icon + readable text (never color-only)."""
 
-    VARIANTS = {
-        "neutral": (T.well_bg, T.border, T.text_secondary),
-        "success": (T.success_bg, T.success_border, T.success_fg),
-        "info": (T.info_bg, T.info_border, T.info_fg),
-        "warning": (T.warning_bg, T.warning_border, T.warning_fg),
-        "danger": (T.danger_bg, T.danger_border, T.danger_fg),
-        "accent": (T.accent_soft_bg, T.accent_soft_border, T.accent_soft_fg),
-    }
+    @staticmethod
+    def _variant_palette(variant: str) -> Tuple[str, str, str]:
+        palettes = {
+            "neutral": (T.well_bg, T.border, T.text_secondary),
+            "success": (T.success_bg, T.success_border, T.success_fg),
+            "info": (T.info_bg, T.info_border, T.info_fg),
+            "warning": (T.warning_bg, T.warning_border, T.warning_fg),
+            "danger": (T.danger_bg, T.danger_border, T.danger_fg),
+            "accent": (T.accent_soft_bg, T.accent_soft_border, T.accent_soft_fg),
+        }
+        return palettes.get(variant, palettes["neutral"])
 
     def __init__(
         self,
@@ -95,10 +158,11 @@ class StatusPill(QFrame):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
+        self._text = text
         self._variant = variant
         self._icon_name = icon_name
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(9, 4, 10, 4)
+        layout.setContentsMargins(10, 5, 11, 5)
         layout.setSpacing(6)
 
         self._icon_label = QLabel()
@@ -116,11 +180,12 @@ class StatusPill(QFrame):
         variant: str = "neutral",
         icon_name: Optional[str] = None,
     ) -> None:
+        self._text = text
         self._variant = variant
         self._icon_name = icon_name
-        bg, border, fg = self.VARIANTS.get(variant, self.VARIANTS["neutral"])
+        bg, border, fg = self._variant_palette(variant)
         self.setStyleSheet(
-            f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 6px; }}"
+            f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 10px; }}"
             f"QLabel {{ background: transparent; border: none; color: {fg}; font-size: 12px; font-weight: 600; }}"
         )
         self._text_label.setText(text)
@@ -130,16 +195,22 @@ class StatusPill(QFrame):
         else:
             self._icon_label.setVisible(False)
 
+    def apply_theme(self) -> None:
+        self.set_state(self._text, self._variant, self._icon_name)
+
 
 class AlertBanner(QFrame):
     """Full-border semantic alert banner with leading SVG icon (no one-sided accent bar)."""
 
-    COLORS = {
-        "warning": (T.warning_fg, "alert_triangle"),
-        "danger": (T.danger_fg, "x_circle"),
-        "success": (T.success_fg, "check_circle"),
-        "info": (T.info_fg, "info"),
-    }
+    @staticmethod
+    def _variant_color_icon(variant: str) -> Tuple[str, str]:
+        mapping = {
+            "warning": (T.warning_fg, "alert_triangle"),
+            "danger": (T.danger_fg, "x_circle"),
+            "success": (T.success_fg, "check_circle"),
+            "info": (T.info_fg, "info"),
+        }
+        return mapping.get(variant, mapping["info"])
 
     def __init__(
         self,
@@ -150,10 +221,12 @@ class AlertBanner(QFrame):
     ) -> None:
         super().__init__(parent)
         self._variant = variant
+        self._title = title
+        self._body = body
         self.setProperty("banner", variant)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(14, 11, 14, 11)
         layout.setSpacing(10)
 
         self._icon_label = QLabel()
@@ -179,8 +252,10 @@ class AlertBanner(QFrame):
 
     def set_content(self, variant: str, title: str, body: str) -> None:
         self._variant = variant
+        self._title = title
+        self._body = body
         set_dynamic_prop(self, "banner", variant)
-        fg, icon_name = self.COLORS.get(variant, self.COLORS["info"])
+        fg, icon_name = self._variant_color_icon(variant)
         self._icon_label.setPixmap(svg_pixmap(icon_name, fg, size=18))
         self._title_label.setText(title)
         self._title_label.setVisible(bool(title))
@@ -192,6 +267,9 @@ class AlertBanner(QFrame):
         self._body_label.setStyleSheet(
             f"background: transparent; border: none; color: {T.text_primary}; font-size: 12px;"
         )
+
+    def apply_theme(self) -> None:
+        self.set_content(self._variant, self._title, self._body)
 
 
 class RomDropZone(QFrame):
@@ -208,7 +286,7 @@ class RomDropZone(QFrame):
         self._loaded_size: int = 0
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
+        root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(0)
 
         # Empty drop state
@@ -218,27 +296,24 @@ class RomDropZone(QFrame):
         empty_lay.setSpacing(14)
 
         self._drop_icon = QLabel()
-        self._drop_icon.setFixedSize(36, 36)
+        self._drop_icon.setFixedSize(40, 40)
         self._drop_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._drop_icon.setPixmap(svg_pixmap("upload", T.accent, size=24))
-        self._drop_icon.setStyleSheet(
-            f"background-color: {T.accent_soft_bg}; border: 1px solid {T.accent_soft_border}; "
-            f"border-radius: 8px;"
-        )
+        self._drop_icon.setProperty("iconBadge", "accent")
+        set_themed_pixmap(self._drop_icon, "upload", "accent", size=22)
 
         text_box = QVBoxLayout()
         text_box.setSpacing(2)
         self._title_lbl = QLabel()
-        self._title_lbl.setStyleSheet(f"font-size: 14px; font-weight: 600; color: {T.text_primary};")
+        self._title_lbl.setProperty("role", "sectionTitle")
         self._subtitle_lbl = QLabel()
-        self._subtitle_lbl.setStyleSheet(f"font-size: 12px; color: {T.text_secondary};")
+        self._subtitle_lbl.setProperty("role", "secondary")
         self._subtitle_lbl.setWordWrap(True)
         text_box.addWidget(self._title_lbl)
         text_box.addWidget(self._subtitle_lbl)
 
         self._pick_btn = QPushButton()
         self._pick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._pick_btn.setIcon(svg_icon("folder", T.text_primary, size=15))
+        set_themed_icon(self._pick_btn, "folder", "text_primary", size=15)
         self._pick_btn.clicked.connect(self._browse_rom)
 
         empty_lay.addWidget(self._drop_icon)
@@ -253,30 +328,26 @@ class RomDropZone(QFrame):
         loaded_lay.setSpacing(12)
 
         self._file_icon = QLabel()
-        self._file_icon.setFixedSize(34, 34)
+        self._file_icon.setFixedSize(38, 38)
         self._file_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._file_icon.setPixmap(svg_pixmap("file_archive", T.success_fg, size=19))
-        self._file_icon.setStyleSheet(
-            f"background-color: {T.success_bg}; border: 1px solid {T.success_border}; border-radius: 8px;"
-        )
+        self._file_icon.setProperty("iconBadge", "success")
+        set_themed_pixmap(self._file_icon, "file_archive", "success_fg", size=19)
 
         file_info = QVBoxLayout()
         file_info.setSpacing(2)
         self._file_name_lbl = QLabel()
         self._file_name_lbl.setWordWrap(True)
         self._file_name_lbl.setMinimumWidth(0)
-        self._file_name_lbl.setStyleSheet(
-            f"font-family: {T.font_mono}; font-size: 12px; font-weight: 600; color: {T.text_primary};"
-        )
+        self._file_name_lbl.setProperty("role", "mono")
         self._file_path_lbl = QLabel()
         self._file_path_lbl.setMinimumWidth(0)
-        self._file_path_lbl.setStyleSheet(f"font-size: 12px; color: {T.text_muted};")
+        self._file_path_lbl.setProperty("role", "muted")
         file_info.addWidget(self._file_name_lbl)
         file_info.addWidget(self._file_path_lbl)
 
         self._change_btn = QPushButton()
         self._change_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._change_btn.setIcon(svg_icon("folder", T.text_primary, size=15))
+        set_themed_icon(self._change_btn, "folder", "text_primary", size=15)
         self._change_btn.clicked.connect(self._browse_rom)
 
         loaded_lay.addWidget(self._file_icon)
@@ -286,6 +357,7 @@ class RomDropZone(QFrame):
         root.addWidget(self._empty_box)
         root.addWidget(self._loaded_box)
 
+        apply_card_shadow(self, blur=18, y_offset=4)
         self.retranslate()
 
     def retranslate(self) -> None:
@@ -343,7 +415,7 @@ class RomDropZone(QFrame):
 
 
 class PartitionStorageBar(QWidget):
-    """Precision hardware storage telemetry bar (Signature Operate Move).
+    """Precision hardware storage telemetry bar.
 
     Visualizes proportional Physical vs Logical partition allocation, and switches
     to super.img dynamic group budget tracking (with red overflow indicator) in MiFlash mode.
@@ -355,7 +427,7 @@ class PartitionStorageBar(QWidget):
         self.setMaximumHeight(14)
         self._physical_bytes: int = 0
         self._logical_bytes: int = 0
-        self._super_limit_bytes: int = 0  # >0 when tracking MiFlash super.img group budget
+        self._super_limit_bytes: int = 0
 
     def set_metrics(
         self,
@@ -373,16 +445,14 @@ class PartitionStorageBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         rect = QRectF(0.5, 1.5, max(1.0, self.width() - 1.0), self.height() - 3.0)
-        radius = 4.0
+        radius = 5.0
 
-        # Track background
         track_path = QPainterPath()
         track_path.addRoundedRect(rect, radius, radius)
         painter.fillPath(track_path, QColor(T.well_bg))
         painter.setClipPath(track_path)
 
         if self._super_limit_bytes > 0:
-            # MiFlash super.img budget bar: Logical fill vs dynamic group capacity
             ratio = self._logical_bytes / float(self._super_limit_bytes)
             fill_ratio = min(1.0, max(0.0, ratio))
             fill_w = rect.width() * fill_ratio
@@ -417,6 +487,199 @@ class PartitionStorageBar(QWidget):
         painter.end()
 
 
+class StorageCapacityBar(QWidget):
+    """Real drive storage capacity meter for Overview workbench and Hero card."""
+
+    def __init__(self, on_hero: bool = False, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._ratio: float = 0.0
+        self._on_hero = on_hero
+        self.setMinimumHeight(8 if on_hero else 12)
+        self.setMaximumHeight(8 if on_hero else 12)
+
+    def set_ratio(self, used_ratio: float) -> None:
+        self._ratio = max(0.0, min(1.0, float(used_ratio)))
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(0.5, 0.5, max(1.0, self.width() - 1.0), max(1.0, self.height() - 1.0))
+        r = rect.height() / 2.0
+
+        track_path = QPainterPath()
+        track_path.addRoundedRect(rect, r, r)
+        track_col = QColor(T.hero_track) if self._on_hero else QColor(T.gauge_track)
+        painter.fillPath(track_path, track_col)
+        painter.setClipPath(track_path)
+
+        fill_w = rect.width() * self._ratio
+        if fill_w > 1.0:
+            if self._on_hero:
+                fill_col = QColor(T.hero_fg)
+            elif self._ratio >= 0.90:
+                fill_col = QColor(T.danger_fg)
+            elif self._ratio >= 0.75:
+                fill_col = QColor(T.warning_fg)
+            else:
+                fill_col = QColor(T.accent)
+            fill_rect = QRectF(rect.x(), rect.y(), fill_w, rect.height())
+            fill_path = QPainterPath()
+            fill_path.addRoundedRect(fill_rect, r, r)
+            painter.fillPath(fill_path, fill_col)
+
+        painter.end()
+
+
+class SemiCircleGauge(QWidget):
+    """Clean 180-degree semi-circle readiness gauge reflecting real tool/driver readiness."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._percent: int = 0
+        self._caption: str = "0%"
+        self.setMinimumSize(170, 108)
+        self.setMaximumHeight(124)
+
+    def set_value(self, percent: int, caption: Optional[str] = None) -> None:
+        self._percent = max(0, min(100, int(percent)))
+        self._caption = caption if caption is not None else f"{self._percent}%"
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        stroke = 16.0
+        w = float(self.width())
+        h = float(self.height())
+        diameter = min(w - stroke * 2.0, (h - stroke * 1.4) * 2.0)
+        if diameter < 40:
+            painter.end()
+            return
+
+        left = (w - diameter) / 2.0
+        top = h - diameter / 2.0 - stroke * 0.75
+        arc_rect = QRectF(left, top, diameter, diameter)
+
+        # Background track (180 degrees from left to right across top)
+        track_pen = QPen(QColor(T.gauge_track), stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap)
+        painter.setPen(track_pen)
+        painter.drawArc(arc_rect, 0 * 16, 180 * 16)
+
+        # Filled arc proportional to real readiness percentage
+        if self._percent > 0:
+            grad = QLinearGradient(arc_rect.left(), arc_rect.center().y(), arc_rect.right(), arc_rect.center().y())
+            if self._percent >= 100:
+                grad.setColorAt(0.0, QColor(T.gauge_fill))
+                grad.setColorAt(1.0, QColor(T.gauge_fill_end))
+            elif self._percent >= 50:
+                grad.setColorAt(0.0, QColor(T.accent))
+                grad.setColorAt(1.0, QColor(T.gauge_fill_end))
+            else:
+                grad.setColorAt(0.0, QColor(T.warning_fg))
+                grad.setColorAt(1.0, QColor(T.warning_fg))
+            fill_pen = QPen(grad, stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap)
+            painter.setPen(fill_pen)
+            span_deg = -int(round(180.0 * (self._percent / 100.0)))
+            painter.drawArc(arc_rect, 180 * 16, span_deg * 16)
+
+        # Centered numeric value inside arch
+        font = QFont(self.font())
+        font.setPointSize(16)
+        font.setWeight(QFont.Weight.Bold)
+        painter.setFont(font)
+        painter.setPen(QColor(T.text_primary))
+        text_rect = QRectF(left, top + diameter * 0.16, diameter, diameter * 0.36)
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, self._caption)
+
+        painter.end()
+
+
+class PipelineStackGraphic(QWidget):
+    """Crisp vector 3-layer stacked pipeline card visual for the Overview Bento showcase."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._labels: Tuple[str, str, str, str] = (
+            "RECOVERY ROM .ZIP",
+            "HYBRID FASTBOOTD",
+            "DIRECT FLASH",
+            "ANTI-BRICK GUARD · NO RELOCK",
+        )
+        self.setMinimumSize(240, 146)
+        self.setMaximumHeight(168)
+
+    def set_labels(self, top_lbl: str, mid_lbl: str, front_title: str, front_sub: str) -> None:
+        self._labels = (top_lbl, mid_lbl, front_title, front_sub)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        outer = QRectF(0.5, 0.5, max(1.0, self.width() - 1.0), max(1.0, self.height() - 1.0))
+        outer_path = QPainterPath()
+        outer_path.addRoundedRect(outer, 14.0, 14.0)
+        painter.fillPath(outer_path, QColor(T.stack_backdrop))
+        painter.setClipPath(outer_path)
+
+        w = outer.width()
+        h = outer.height()
+        card_w = w * 0.86
+        card_h = h * 0.52
+        base_x = (w - card_w) / 2.0
+
+        layers = [
+            (base_x + 4.0, 12.0, -4.5, T.stack_card_1, "#FFFFFF", self._labels[0], ""),
+            (base_x + 2.0, 38.0, -4.5, T.stack_card_2, "#FFFFFF", self._labels[1], ""),
+            (base_x, 66.0, -4.5, T.stack_card_3, "#FFFFFF", self._labels[2], self._labels[3]),
+        ]
+
+        for idx, (cx, cy, angle, bg_hex, fg_hex, title, sub) in enumerate(layers):
+            painter.save()
+            painter.translate(cx + card_w / 2.0, cy + card_h / 2.0)
+            painter.rotate(angle)
+            r = QRectF(-card_w / 2.0, -card_h / 2.0, card_w, card_h)
+
+            card_path = QPainterPath()
+            card_path.addRoundedRect(r, 12.0, 12.0)
+            painter.fillPath(card_path, QColor(bg_hex))
+
+            # Subtle specular top edge
+            painter.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
+            painter.drawRoundedRect(r, 12.0, 12.0)
+
+            f_title = QFont(self.font())
+            f_title.setPointSize(9 if idx < 2 else 10)
+            f_title.setWeight(QFont.Weight.DemiBold if idx < 2 else QFont.Weight.Bold)
+            painter.setFont(f_title)
+            painter.setPen(QColor(fg_hex))
+            painter.drawText(
+                QRectF(r.left() + 14.0, r.top() + 8.0, r.width() - 28.0, 20.0),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                title,
+            )
+
+            if sub:
+                f_sub = QFont("Consolas", 8)
+                f_sub.setWeight(QFont.Weight.Medium)
+                painter.setFont(f_sub)
+                painter.setPen(QColor(219, 234, 254, 220))
+                painter.drawText(
+                    QRectF(r.left() + 14.0, r.top() + 30.0, r.width() - 28.0, 18.0),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    sub,
+                )
+
+            painter.restore()
+
+        painter.setClipping(False)
+        painter.setPen(QColor(T.border))
+        painter.drawRoundedRect(outer, 14.0, 14.0)
+        painter.end()
+
+
 class PipelineStepper(QWidget):
     """4-stage horizontal conversion pipeline indicator."""
 
@@ -434,13 +697,12 @@ class PipelineStepper(QWidget):
         for idx, text in enumerate(labels):
             chip = QFrame()
             chip_lay = QHBoxLayout(chip)
-            chip_lay.setContentsMargins(8, 5, 10, 5)
+            chip_lay.setContentsMargins(9, 6, 10, 6)
             chip_lay.setSpacing(6)
 
             icon_lbl = QLabel()
             icon_lbl.setFixedSize(14, 14)
             text_lbl = QLabel(text)
-            text_lbl.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {T.text_muted};")
             chip_lay.addWidget(icon_lbl)
             chip_lay.addWidget(text_lbl)
             layout.addWidget(chip, 1)
@@ -475,6 +737,9 @@ class PipelineStepper(QWidget):
         self._failed = True
         self._refresh()
 
+    def apply_theme(self) -> None:
+        self._refresh()
+
     def _refresh(self) -> None:
         for idx, (icon_lbl, text_lbl) in enumerate(self._items):
             chip = icon_lbl.parentWidget()
@@ -490,7 +755,7 @@ class PipelineStepper(QWidget):
 
             if chip:
                 chip.setStyleSheet(
-                    f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 6px; }}"
+                    f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: 9px; }}"
                 )
             icon_lbl.setPixmap(svg_pixmap(icon_name, fg, size=14))
             text_lbl.setStyleSheet(
@@ -499,44 +764,48 @@ class PipelineStepper(QWidget):
 
 
 class LogConsole(QFrame):
-    """Real-time color-coded monospace log viewer with Copy & Clear controls."""
+    """Real-time color-coded monospace log viewer with Copy & Clear controls and live theming."""
 
-    LEVEL_COLORS = {
-        "INFO": T.log_info,
-        "CMD": T.log_cmd,
-        "OK": T.log_ok,
-        "WARN": T.log_warn,
-        "ERROR": T.log_error,
-    }
+    @staticmethod
+    def _level_color(level_up: str) -> str:
+        mapping = {
+            "INFO": T.log_info,
+            "CMD": T.log_cmd,
+            "OK": T.log_ok,
+            "WARN": T.log_warn,
+            "ERROR": T.log_error,
+        }
+        return mapping.get(level_up, T.log_info)
 
     def __init__(self, i18n: I18nManager, title_key: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.i18n = i18n
         self._title_key = title_key
+        self._entries: List[Tuple[str, str, str]] = []
         self.setProperty("panel", True)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 12)
+        layout.setContentsMargins(14, 12, 14, 14)
         layout.setSpacing(8)
 
         header = QHBoxLayout()
         header.setSpacing(8)
 
         term_icon = QLabel()
-        term_icon.setPixmap(svg_pixmap("terminal", T.text_secondary, size=15))
+        set_themed_pixmap(term_icon, "terminal", "text_secondary", size=15)
         self._title_lbl = QLabel()
         self._title_lbl.setProperty("role", "sectionTitle")
 
         self._copy_btn = QPushButton()
         self._copy_btn.setProperty("variant", "subtle")
         self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._copy_btn.setIcon(svg_icon("copy", T.text_secondary, size=13))
+        set_themed_icon(self._copy_btn, "copy", "text_secondary", size=13)
         self._copy_btn.clicked.connect(self._copy_log)
 
         self._clear_btn = QPushButton()
         self._clear_btn.setProperty("variant", "subtle")
         self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_btn.setIcon(svg_icon("trash", T.text_secondary, size=13))
+        set_themed_icon(self._clear_btn, "trash", "text_secondary", size=13)
         self._clear_btn.clicked.connect(self.clear)
 
         header.addWidget(term_icon)
@@ -552,6 +821,7 @@ class LogConsole(QFrame):
 
         layout.addLayout(header)
         layout.addWidget(self._editor, 1)
+        apply_card_shadow(self, blur=18, y_offset=4)
         self.retranslate()
 
     def retranslate(self) -> None:
@@ -559,9 +829,24 @@ class LogConsole(QFrame):
         self._copy_btn.setText(self.i18n.t("common.copy"))
         self._clear_btn.setText(self.i18n.t("common.clear"))
 
+    def _insert_formatted_entry(self, cursor: QTextCursor, ts: str, level_up: str, line_txt: str) -> None:
+        color_hex = self._level_color(level_up)
+        ts_fmt = QTextCharFormat()
+        ts_fmt.setForeground(QColor(T.log_time))
+
+        lvl_fmt = QTextCharFormat()
+        lvl_fmt.setForeground(QColor(color_hex))
+        lvl_fmt.setFontWeight(700)
+
+        msg_fmt = QTextCharFormat()
+        msg_fmt.setForeground(QColor(color_hex if level_up in ("ERROR", "WARN", "CMD") else T.log_info))
+
+        cursor.insertText(f"[{ts}] ", ts_fmt)
+        cursor.insertText(f"[{level_up:<5}] ", lvl_fmt)
+        cursor.insertText(f"{line_txt}\n", msg_fmt)
+
     def append_log(self, level: str, message: str) -> None:
         level_up = level.upper()
-        # Defense-in-depth sanitization & benign "unknown command" suppression
         if level_up == "CMD":
             raw_lines = [message.strip()] if message and message.strip() else []
             clean_lines = [ln for ln in raw_lines if ln]
@@ -574,31 +859,32 @@ class LogConsole(QFrame):
         if not clean_lines:
             return
 
-        color_hex = self.LEVEL_COLORS.get(level_up, T.log_info)
         ts = datetime.now().strftime("%H:%M:%S")
-
         cursor = self._editor.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
 
-        ts_fmt = QTextCharFormat()
-        ts_fmt.setForeground(QColor(T.log_time))
-
-        lvl_fmt = QTextCharFormat()
-        lvl_fmt.setForeground(QColor(color_hex))
-        lvl_fmt.setFontWeight(700)
-
-        msg_fmt = QTextCharFormat()
-        msg_fmt.setForeground(QColor(color_hex if level_up in ("ERROR", "WARN", "CMD") else T.log_info))
-
         for line_txt in clean_lines:
-            cursor.insertText(f"[{ts}] ", ts_fmt)
-            cursor.insertText(f"[{level_up:<5}] ", lvl_fmt)
-            cursor.insertText(f"{line_txt}\n", msg_fmt)
+            self._entries.append((ts, level_up, line_txt))
+            if len(self._entries) > 2500:
+                self._entries = self._entries[-2000:]
+            self._insert_formatted_entry(cursor, ts, level_up, line_txt)
 
         self._editor.setTextCursor(cursor)
         self._editor.ensureCursorVisible()
 
+    def apply_theme(self) -> None:
+        if not self._entries:
+            return
+        self._editor.clear()
+        cursor = self._editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        for ts, level_up, line_txt in self._entries:
+            self._insert_formatted_entry(cursor, ts, level_up, line_txt)
+        self._editor.setTextCursor(cursor)
+        self._editor.ensureCursorVisible()
+
     def clear(self) -> None:
+        self._entries.clear()
         self._editor.clear()
 
     def _copy_log(self) -> None:
@@ -616,6 +902,7 @@ class WrappedCheckBox(QWidget):
 
     def __init__(self, text: str = "", parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._custom_css: Optional[str] = None
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 2, 0, 2)
         layout.setSpacing(8)
@@ -627,7 +914,7 @@ class WrappedCheckBox(QWidget):
         self._label = QLabel(text)
         self._label.setWordWrap(True)
         self._label.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._label.setStyleSheet(f"color: {T.text_primary}; font-size: 13px;")
+        self._label.setStyleSheet(f"color: {T.text_primary}; font-size: 13px; background: transparent;")
         self._label.mousePressEvent = lambda _e: self._box.toggle()
 
         layout.addWidget(self._box, 0, Qt.AlignmentFlag.AlignTop)
@@ -643,7 +930,12 @@ class WrappedCheckBox(QWidget):
         return self._box.isChecked()
 
     def setStyleSheetLabel(self, css: str) -> None:
+        self._custom_css = css
         self._label.setStyleSheet(css)
+
+    def apply_theme(self) -> None:
+        if self._custom_css is None:
+            self._label.setStyleSheet(f"color: {T.text_primary}; font-size: 13px; background: transparent;")
 
 
 class DoubleConfirmFlashDialog(QDialog):
@@ -710,18 +1002,14 @@ class DoubleConfirmFlashDialog(QDialog):
             )
         )
         summary_lbl.setWordWrap(True)
-        summary_lbl.setStyleSheet(
-            f"font-family: {T.font_mono}; font-size: 12px; color: {T.text_primary};"
-        )
+        summary_lbl.setProperty("role", "mono")
         sum_lay.addWidget(summary_lbl)
         layout.addWidget(summary_frame)
 
-        # Confirmation checkbox (word-wrapped cleanly) — no manual model/codename typing required
         self._ack_check = WrappedCheckBox(i18n.t("flash.confirm_check_understand"))
         self._ack_check.toggled.connect(self._update_confirm_state)
         layout.addWidget(self._ack_check)
 
-        # Action row
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
 
@@ -776,7 +1064,6 @@ class FlashStepErrorDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
-        # Primary failure alert banner
         err_banner = AlertBanner(
             "danger",
             i18n.t(
@@ -790,7 +1077,6 @@ class FlashStepErrorDialog(QDialog):
         )
         layout.addWidget(err_banner)
 
-        # Extra caution banner when the failed partition is boot/system-critical
         if is_critical:
             crit_banner = AlertBanner(
                 "warning",
@@ -799,7 +1085,6 @@ class FlashStepErrorDialog(QDialog):
             )
             layout.addWidget(crit_banner)
 
-        # Exact fastboot error detail
         out_lbl = QLabel(i18n.t("flash.step_err_output_label"))
         out_lbl.setProperty("role", "metaKey")
         layout.addWidget(out_lbl)
@@ -811,28 +1096,27 @@ class FlashStepErrorDialog(QDialog):
         err_box.setPlainText(error_output or i18n.t("flash.step_err_no_output"))
         layout.addWidget(err_box)
 
-        # Action row: Stop separated on the left; Retry & Skip on the right
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
 
         stop_btn = QPushButton(escape_btn_text(i18n.t("flash.step_err_stop")))
         stop_btn.setProperty("variant", "danger")
         stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        stop_btn.setIcon(svg_icon("square", T.danger_btn_on, size=13))
+        set_themed_icon(stop_btn, "square", "danger_btn_on", size=13)
         stop_btn.clicked.connect(self._choose_stop)
 
         retry_btn = QPushButton(escape_btn_text(i18n.t("flash.step_err_retry")))
         retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        retry_btn.setIcon(svg_icon("refresh", T.text_primary, size=14))
+        set_themed_icon(retry_btn, "refresh", "text_primary", size=14)
         retry_btn.clicked.connect(self._choose_retry)
 
         skip_btn = QPushButton(escape_btn_text(i18n.t("flash.step_err_skip")))
         skip_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         if not is_critical:
             skip_btn.setProperty("variant", "primary")
-            skip_btn.setIcon(svg_icon("arrow_right", T.accent_on, size=14))
+            set_themed_icon(skip_btn, "arrow_right", "accent_on", size=14)
         else:
-            skip_btn.setIcon(svg_icon("arrow_right", T.warning_fg, size=14))
+            set_themed_icon(skip_btn, "arrow_right", "warning_fg", size=14)
         skip_btn.clicked.connect(self._choose_skip)
 
         btn_row.addWidget(stop_btn)
@@ -841,7 +1125,6 @@ class FlashStepErrorDialog(QDialog):
         btn_row.addWidget(skip_btn)
         layout.addLayout(btn_row)
 
-        # Default keyboard focus to Retry so Enter never accidentally skips a critical partition
         retry_btn.setFocus()
 
     def _choose_stop(self) -> None:
@@ -893,12 +1176,11 @@ class CheckableHeaderView(QHeaderView):
             super().paintSection(painter, rect, logicalIndex)
             return
 
-        # Paint native styled background & border, suppressing default text so we position text beside box
         painter.save()
-        painter.fillRect(rect, QColor(T.panel_bg))
+        painter.fillRect(rect, QColor(T.well_bg))
         painter.setPen(QColor(T.border))
         painter.drawLine(rect.left(), rect.bottom(), rect.right(), rect.bottom())
-        painter.setPen(QColor("#232832"))
+        painter.setPen(QColor(T.table_hdr_border))
         painter.drawLine(rect.right(), rect.top(), rect.right(), rect.bottom())
 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -907,18 +1189,24 @@ class CheckableHeaderView(QHeaderView):
         is_partial = self._check_state == Qt.CheckState.PartiallyChecked
 
         if is_checked or is_partial:
-            bg_col = QColor(T.accent if self._enabled else "#3B2C22")
+            bg_col = QColor(T.accent if self._enabled else T.primary_disabled_bg)
             border_col = bg_col
         else:
-            bg_col = QColor(T.well_bg)
-            border_col = QColor(T.border_strong if self._enabled else "#282D36")
+            bg_col = QColor(T.panel_bg)
+            border_col = QColor(T.border_strong if self._enabled else T.btn_disabled_border)
 
         painter.setBrush(bg_col)
         painter.setPen(QPen(border_col, 1.0))
-        painter.drawRoundedRect(box_rect, 4.0, 4.0)
+        painter.drawRoundedRect(box_rect, 4.5, 4.5)
 
         if is_checked:
-            pen = QPen(QColor(T.accent_on), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            pen = QPen(
+                QColor(T.accent_on),
+                2.1,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
             painter.setPen(pen)
             cx, cy, w, h = box_rect.x(), box_rect.y(), box_rect.width(), box_rect.height()
             painter.drawLine(
@@ -940,7 +1228,6 @@ class CheckableHeaderView(QHeaderView):
             mid_y = int(cy + h * 0.5)
             painter.drawLine(int(cx + w * 0.24), mid_y, int(cx + w * 0.76), mid_y)
 
-        # Draw column header text cleanly to the right of the checkbox
         model = self.model()
         label = ""
         if model is not None:
@@ -993,20 +1280,18 @@ class DriverAlertBanner(QFrame):
         self._missing_list: List[str] = []
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 9, 12, 9)
+        lay.setContentsMargins(14, 10, 12, 10)
         lay.setSpacing(10)
 
         icon_lbl = QLabel()
         icon_lbl.setFixedSize(18, 18)
-        icon_lbl.setPixmap(svg_pixmap("usb", T.warning_fg, size=18))
+        set_themed_pixmap(icon_lbl, "usb", "warning_fg", size=18)
 
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(1)
         self._title_lbl = QLabel()
-        self._title_lbl.setStyleSheet(
-            f"background: transparent; border: none; color: {T.warning_fg}; font-size: 12px; font-weight: 600;"
-        )
+        self._title_lbl.setProperty("role", "warning")
         self._body_lbl = QLabel()
         self._body_lbl.setWordWrap(True)
         self._body_lbl.setStyleSheet(
@@ -1018,18 +1303,18 @@ class DriverAlertBanner(QFrame):
         self._install_btn = QPushButton()
         self._install_btn.setProperty("variant", "primary")
         self._install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._install_btn.setIcon(svg_icon("download", T.accent_on, size=13))
+        set_themed_icon(self._install_btn, "download", "accent_on", size=13)
         self._install_btn.clicked.connect(self.install_clicked.emit)
 
         self._update_btn = QPushButton()
         self._update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._update_btn.setIcon(svg_icon("external_link", T.text_primary, size=13))
+        set_themed_icon(self._update_btn, "external_link", "text_primary", size=13)
         self._update_btn.clicked.connect(self.update_link_clicked.emit)
 
         self._dismiss_btn = QPushButton()
         self._dismiss_btn.setProperty("variant", "subtle")
         self._dismiss_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._dismiss_btn.setIcon(svg_icon("x", T.text_secondary, size=13))
+        set_themed_icon(self._dismiss_btn, "x", "text_secondary", size=13)
         self._dismiss_btn.clicked.connect(self.dismiss_clicked.emit)
 
         lay.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1039,6 +1324,11 @@ class DriverAlertBanner(QFrame):
         lay.addWidget(self._dismiss_btn)
 
         self.retranslate()
+
+    def apply_theme(self) -> None:
+        self._body_lbl.setStyleSheet(
+            f"background: transparent; border: none; color: {T.text_primary}; font-size: 12px;"
+        )
 
     def set_missing_drivers(self, missing: List[str]) -> None:
         self._missing_list = list(missing)

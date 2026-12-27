@@ -59,10 +59,11 @@ from core.models import (
 )
 from core.rom_inspector import RomInspectorWorker
 from core.tool_manager import ToolManager
-from ui.icons import svg_icon, svg_pixmap
-from ui.theme import TOKENS as T
+from ui.theme import TOKENS as T, apply_card_shadow
 from ui.widgets import (
     AlertBanner,
+    set_themed_icon,
+    set_themed_pixmap,
     CheckableHeaderView,
     LogConsole,
     PartitionStorageBar,
@@ -143,13 +144,14 @@ class ConvertPage(QWidget):
         # Metadata Panel
         self._meta_panel = QFrame()
         self._meta_panel.setProperty("panel", True)
+        apply_card_shadow(self._meta_panel, blur=16, y_offset=4)
         meta_root = QVBoxLayout(self._meta_panel)
-        meta_root.setContentsMargins(14, 12, 14, 12)
+        meta_root.setContentsMargins(16, 14, 16, 14)
         meta_root.setSpacing(10)
 
         meta_hdr = QHBoxLayout()
         meta_icon = QLabel()
-        meta_icon.setPixmap(svg_pixmap("layers", T.accent, size=16))
+        set_themed_pixmap(meta_icon, "layers", "accent", size=16)
         self._meta_title_lbl = QLabel()
         self._meta_title_lbl.setProperty("role", "sectionTitle")
         self._inspect_pill = StatusPill("", "neutral", "info")
@@ -242,7 +244,7 @@ class ConvertPage(QWidget):
 
         # Fallback classification subtle info note
         self._fallback_lbl = QLabel()
-        self._fallback_lbl.setStyleSheet(f"color: {T.warning_fg}; font-size: 12px;")
+        self._fallback_lbl.setProperty("role", "warning")
         self._fallback_lbl.setWordWrap(True)
         self._fallback_lbl.setVisible(False)
         parts_lay.addWidget(self._fallback_lbl)
@@ -401,7 +403,7 @@ class ConvertPage(QWidget):
         self._fill_device_btn = QPushButton()
         self._fill_device_btn.setProperty("variant", "subtle")
         self._fill_device_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._fill_device_btn.setIcon(svg_icon("smartphone", T.accent, size=14))
+        set_themed_icon(self._fill_device_btn, "smartphone", "accent", size=14)
         self._fill_device_btn.clicked.connect(self._on_fill_from_device_clicked)
 
         sp_hdr_row = QHBoxLayout()
@@ -418,9 +420,7 @@ class ConvertPage(QWidget):
 
         self._super_size_err_lbl = QLabel()
         self._super_size_err_lbl.setWordWrap(True)
-        self._super_size_err_lbl.setStyleSheet(
-            f"color: {T.danger_fg}; font-size: 11px; font-weight: 500;"
-        )
+        self._super_size_err_lbl.setProperty("role", "danger")
         self._super_size_err_lbl.setVisible(False)
 
         self._group_name_lbl = QLabel()
@@ -473,8 +473,8 @@ class ConvertPage(QWidget):
         out_panel = QFrame()
         out_panel.setProperty("panel", True)
         out_lay = QVBoxLayout(out_panel)
-        out_lay.setContentsMargins(14, 12, 14, 12)
-        out_lay.setSpacing(10)
+        out_lay.setContentsMargins(14, 10, 14, 10)
+        out_lay.setSpacing(7)
 
         self._out_section_lbl = QLabel()
         self._out_section_lbl.setProperty("role", "sectionTitle")
@@ -489,7 +489,7 @@ class ConvertPage(QWidget):
         self._out_dir_input.textChanged.connect(self._update_disk_space_indicator)
         self._out_browse_btn = QPushButton()
         self._out_browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._out_browse_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._out_browse_btn, "folder", "text_primary", size=14)
         self._out_browse_btn.clicked.connect(self._browse_output_dir)
         out_dir_row.addWidget(self._out_dir_input, 1)
         out_dir_row.addWidget(self._out_browse_btn)
@@ -519,9 +519,9 @@ class ConvertPage(QWidget):
         safety_row = QHBoxLayout()
         safety_row.setSpacing(6)
         shield_lbl = QLabel()
-        shield_lbl.setPixmap(svg_pixmap("shield_check", T.success_fg, size=15))
+        set_themed_pixmap(shield_lbl, "shield_check", "success_fg", size=15)
         self._no_relock_lbl = QLabel()
-        self._no_relock_lbl.setStyleSheet(f"color: {T.success_fg}; font-size: 12px;")
+        self._no_relock_lbl.setProperty("role", "success")
         self._no_relock_lbl.setWordWrap(True)
         safety_row.addWidget(shield_lbl, 0, Qt.AlignmentFlag.AlignTop)
         safety_row.addWidget(self._no_relock_lbl, 1)
@@ -549,25 +549,25 @@ class ConvertPage(QWidget):
         self._start_btn = QPushButton()
         self._start_btn.setProperty("variant", "primary")
         self._start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._start_btn.setIcon(svg_icon("play", T.accent_on, size=15))
+        set_themed_icon(self._start_btn, "play", "accent_on", size=15)
         self._start_btn.clicked.connect(self._start_conversion)
 
         self._cancel_btn = QPushButton()
         self._cancel_btn.setProperty("variant", "danger")
         self._cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._cancel_btn.setIcon(svg_icon("square", T.danger_btn_on, size=14))
+        set_themed_icon(self._cancel_btn, "square", "danger_btn_on", size=14)
         self._cancel_btn.setVisible(False)
         self._cancel_btn.clicked.connect(self._cancel_conversion)
 
         self._open_flash_btn = QPushButton()
         self._open_flash_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._open_flash_btn.setIcon(svg_icon("arrow_right", T.accent, size=15))
+        set_themed_icon(self._open_flash_btn, "arrow_right", "accent", size=15)
         self._open_flash_btn.setVisible(False)
         self._open_flash_btn.clicked.connect(self._on_open_in_flash)
 
         self._open_folder_btn = QPushButton()
         self._open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._open_folder_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._open_folder_btn, "folder", "text_primary", size=14)
         self._open_folder_btn.setVisible(False)
         self._open_folder_btn.clicked.connect(self._on_open_output_folder)
 
@@ -621,8 +621,8 @@ class ConvertPage(QWidget):
 
         right_splitter.addWidget(top_right_col)
         right_splitter.addWidget(exec_container)
-        right_splitter.setStretchFactor(0, 68)
-        right_splitter.setStretchFactor(1, 32)
+        right_splitter.setStretchFactor(0, 73)
+        right_splitter.setStretchFactor(1, 27)
 
         splitter.addWidget(left_widget)
         splitter.addWidget(right_splitter)
@@ -1113,6 +1113,9 @@ class ConvertPage(QWidget):
             except ValueError:
                 return 0
         return 0
+
+    def apply_theme(self) -> None:
+        self._update_storage_and_budget()
 
     def _update_storage_and_budget(self) -> None:
         if not self._rom_info:

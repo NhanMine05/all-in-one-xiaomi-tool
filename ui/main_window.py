@@ -1,19 +1,26 @@
-"""Main application window with sidebar navigation rail, top status strip, driver banner, and stacked pages."""
+"""Main application window with detached Cobalt brand tile, floating collapsible icon rail,
+borderless top header (quick jump, live device pill, Light/Dark toggle, VI/EN pill), and 12 pages."""
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from dataclasses import dataclass
+import re
+import unicodedata
+from typing import Dict, List, Optional
 
-from PySide6.QtCore import QTimer, QUrl, Qt
-from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QKeyEvent, QMouseEvent, QPixmap, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -38,33 +45,430 @@ from ui.convert_page import ConvertPage
 from ui.debloat_page import DebloatPage
 from ui.flash_page import FlashPage
 from ui.icons import svg_icon, svg_pixmap
+from ui.overview_page import OverviewPage
 from ui.quick_tools_page import QuickToolsPage
 from ui.scrcpy_page import ScrcpyPage
 from ui.settings_page import SettingsPage
+from ui.styles import build_stylesheet
 from ui.terminal_page import TerminalPage
-from ui.theme import TOKENS as T
+from ui.theme import TOKENS as T, apply_card_shadow
 from ui.toolkit_page import ToolkitPage
 from ui.tools_page import ToolsPage
 from ui.vendor_boot_page import VendorBootPage
-from ui.widgets import BlockWheelOnInputsFilter, DriverAlertBanner, StatusPill, escape_btn_text, set_dynamic_prop
+from ui.widgets import (
+    BlockWheelOnInputsFilter,
+    DriverAlertBanner,
+    StatusPill,
+    escape_btn_text,
+    refresh_widget_tree_theme,
+    set_dynamic_prop,
+    set_themed_icon,
+    set_themed_pixmap,
+)
+
+
+def normalize_search_text(text: str) -> str:
+    """Case-fold and strip Vietnamese / Unicode diacritics (including đ/Đ -> d)."""
+    if not text:
+        return ""
+    folded = text.replace("đ", "d").replace("Đ", "D")
+    decomposed = unicodedata.normalize("NFD", folded)
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return " ".join(stripped.lower().split())
+
+
+@dataclass(frozen=True)
+class QuickSearchMatch:
+    """Single matched destination item rendered in the live quick-jump dropdown."""
+
+    page_index: int
+    icon_name: str
+    title: str
+    subtitle: str
+    keywords: str
+
+
+class _ElidedLabel(QLabel):
+    """Single-line QLabel that smoothly elides overflowing text without forcing horizontal growth."""
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._full_text = text
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+        super().setText(text)
+
+    def minimumSizeHint(self) -> QSize:
+        sh = super().minimumSizeHint()
+        return QSize(0, sh.height())
+
+    def sizeHint(self) -> QSize:
+        sh = super().sizeHint()
+        return QSize(min(sh.width(), 120), sh.height())
+
+    def full_text(self) -> str:
+        return self._full_text
+
+    def set_full_text(self, text: str) -> None:
+        self._full_text = text
+        self._update_elided()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._update_elided()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._update_elided()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._update_elided()
+
+    def _update_elided(self) -> None:
+        avail = self.contentsRect().width()
+        if avail <= 20:
+            super().setText(self._full_text)
+            return
+        elided = self.fontMetrics().elidedText(
+            self._full_text, Qt.TextElideMode.ElideRight, avail
+        )
+        if self.text() != elided:
+            super().setText(elided)
+
+
+class _QuickSearchRow(QFrame):
+    """Single clickable & keyboard-highlightable row in QuickSearchPopup."""
+
+    activated = Signal(int)
+    hovered = Signal(int)
+
+    ROW_HEIGHT = 52
+
+    def __init__(
+        self,
+        row_index: int,
+        match: QuickSearchMatch,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.row_index = row_index
+        self.match = match
+        self._highlighted = False
+
+        self.setProperty("quickSearchRow", True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(self.ROW_HEIGHT)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 7, 10, 7)
+        lay.setSpacing(10)
+
+        self._icon_badge = QLabel()
+        self._icon_badge.setFixedSize(32, 32)
+        self._icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon_badge.setProperty("quickSearchIcon", True)
+        self._icon_badge.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(1)
+
+        self._title_lbl = _ElidedLabel(match.title)
+        self._title_lbl.setProperty("quickSearchTitle", True)
+        self._title_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        self._sub_lbl = _ElidedLabel(match.subtitle)
+        self._sub_lbl.setProperty("quickSearchSub", True)
+        self._sub_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        text_col.addWidget(self._title_lbl)
+        text_col.addWidget(self._sub_lbl)
+
+        self._arrow_lbl = QLabel()
+        self._arrow_lbl.setFixedSize(16, 16)
+        self._arrow_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._arrow_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        lay.addWidget(self._icon_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addLayout(text_col, 1)
+        lay.addWidget(self._arrow_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.set_highlighted(False)
+
+    def set_highlighted(self, highlighted: bool) -> None:
+        self._highlighted = bool(highlighted)
+        set_dynamic_prop(self, "highlighted", self._highlighted)
+        set_dynamic_prop(self._icon_badge, "highlighted", self._highlighted)
+        set_dynamic_prop(self._title_lbl, "highlighted", self._highlighted)
+        set_dynamic_prop(self._sub_lbl, "highlighted", self._highlighted)
+
+        icon_color = T.accent_on if self._highlighted else T.accent_soft_fg
+        self._icon_badge.setPixmap(svg_pixmap(self.match.icon_name, icon_color, size=16))
+        if self._highlighted:
+            self._arrow_lbl.setPixmap(svg_pixmap("arrow_right", T.accent_soft_fg, size=14))
+        else:
+            self._arrow_lbl.setPixmap(QPixmap())
+
+    def apply_theme(self) -> None:
+        self.set_highlighted(self._highlighted)
+
+    def enterEvent(self, event: QEvent) -> None:
+        self.hovered.emit(self.row_index)
+        super().enterEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            self.activated.emit(self.match.page_index)
+            return
+        super().mousePressEvent(event)
+
+
+class QuickSearchPopup(QFrame):
+    """Floating non-activating live autocomplete dropdown anchored beneath QuickSearchBox."""
+
+    item_activated = Signal(int)
+
+    MIN_WIDTH = 280
+    PREFERRED_WIDTH = 344
+    MAX_HEIGHT = 396
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("QuickSearchPopup")
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setMinimumWidth(self.MIN_WIDTH)
+        apply_card_shadow(self, blur=26, y_offset=8)
+
+        self._matches: List[QuickSearchMatch] = []
+        self._rows: List[_QuickSearchRow] = []
+        self._highlighted_idx: int = -1
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(0)
+
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scroll.viewport().setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scroll.verticalScrollBar().setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        self._list_host = QWidget()
+        self._list_host.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._list_lay = QVBoxLayout(self._list_host)
+        self._list_lay.setContentsMargins(0, 0, 0, 0)
+        self._list_lay.setSpacing(3)
+        self._list_lay.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._scroll.setWidget(self._list_host)
+
+        # Clean empty-state row when query matches nothing
+        self._empty_row = QFrame()
+        self._empty_row.setObjectName("QuickSearchEmpty")
+        self._empty_row.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        empty_lay = QHBoxLayout(self._empty_row)
+        empty_lay.setContentsMargins(10, 12, 10, 12)
+        empty_lay.setSpacing(10)
+
+        self._empty_icon = QLabel()
+        self._empty_icon.setObjectName("QuickSearchEmptyIcon")
+        self._empty_icon.setFixedSize(32, 32)
+        self._empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_icon.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        set_themed_pixmap(self._empty_icon, "search", "text_muted", size=15)
+
+        self._empty_lbl = QLabel()
+        self._empty_lbl.setObjectName("QuickSearchEmptyText")
+        self._empty_lbl.setWordWrap(True)
+        self._empty_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        empty_lay.addWidget(self._empty_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        empty_lay.addWidget(self._empty_lbl, 1, Qt.AlignmentFlag.AlignVCenter)
+        self._empty_row.setVisible(False)
+
+        outer.addWidget(self._scroll)
+        outer.addWidget(self._empty_row)
+        self.hide()
+
+    def is_open(self) -> bool:
+        return not self.isHidden()
+
+    def matches(self) -> List[QuickSearchMatch]:
+        return list(self._matches)
+
+    def rows(self) -> List[_QuickSearchRow]:
+        return list(self._rows)
+
+    def highlighted_index(self) -> int:
+        return self._highlighted_idx
+
+    def highlighted_page_index(self) -> Optional[int]:
+        if 0 <= self._highlighted_idx < len(self._matches):
+            return self._matches[self._highlighted_idx].page_index
+        if self._matches:
+            return self._matches[0].page_index
+        return None
+
+    def set_results(self, matches: List[QuickSearchMatch], empty_text: str) -> None:
+        while self._list_lay.count():
+            item = self._list_lay.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+
+        self._rows.clear()
+        self._matches = list(matches)
+
+        if not self._matches:
+            self._highlighted_idx = -1
+            self._empty_lbl.setText(empty_text)
+            self._scroll.setVisible(False)
+            self._empty_row.setVisible(True)
+            return
+
+        self._empty_row.setVisible(False)
+        self._scroll.setVisible(True)
+
+        for row_idx, match in enumerate(self._matches):
+            row = _QuickSearchRow(row_idx, match, self._list_host)
+            row.activated.connect(self.item_activated.emit)
+            row.hovered.connect(self.set_highlighted_index)
+            self._list_lay.addWidget(row)
+            self._rows.append(row)
+
+        self.set_highlighted_index(0)
+
+    def set_highlighted_index(self, index: int) -> None:
+        if not self._rows or index < 0 or index >= len(self._rows):
+            self._highlighted_idx = -1
+            return
+        self._highlighted_idx = index
+        for idx, row in enumerate(self._rows):
+            row.set_highlighted(idx == index)
+        self._scroll.ensureWidgetVisible(self._rows[index], 0, 6)
+
+    def move_highlight(self, delta: int) -> None:
+        if not self._rows:
+            return
+        if self._highlighted_idx < 0:
+            next_idx = 0 if delta >= 0 else len(self._rows) - 1
+        else:
+            next_idx = (self._highlighted_idx + delta) % len(self._rows)
+        self.set_highlighted_index(next_idx)
+
+    def preferred_height(self) -> int:
+        if not self._matches:
+            return 72
+        n = len(self._matches)
+        content_h = n * _QuickSearchRow.ROW_HEIGHT + max(0, n - 1) * 3 + 16
+        return min(content_h, self.MAX_HEIGHT)
+
+    def apply_theme(self) -> None:
+        apply_card_shadow(self, blur=26, y_offset=8)
+        self._empty_icon.setPixmap(svg_pixmap("search", T.text_muted, size=15))
+        for row in self._rows:
+            row.apply_theme()
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+
+class _QuickSearchEventFilter(QObject):
+    """Handles keyboard navigation inside _search_input and outside-click dismissal."""
+
+    def __init__(self, window: "MainWindow") -> None:
+        super().__init__(window)
+        self._window = window
+
+    @staticmethod
+    def _is_descendant_of(widget: Optional[QWidget], ancestor: QWidget) -> bool:
+        cur = widget
+        while cur is not None:
+            if cur is ancestor:
+                return True
+            cur = cur.parentWidget()
+        return False
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        win = self._window
+        etype = event.type()
+
+        if obj is win._search_input:
+            if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+                key = event.key()
+                if key == Qt.Key.Key_Down:
+                    if not win._search_popup.is_open():
+                        win._open_search_popup(win._search_input.text(), show_when_empty=True)
+                    else:
+                        win._search_popup.move_highlight(1)
+                    return True
+                if key == Qt.Key.Key_Up:
+                    if not win._search_popup.is_open():
+                        win._open_search_popup(win._search_input.text(), show_when_empty=True)
+                        matches = win._search_popup.matches()
+                        if matches:
+                            win._search_popup.set_highlighted_index(len(matches) - 1)
+                    else:
+                        win._search_popup.move_highlight(-1)
+                    return True
+                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    win._activate_quick_search_selection()
+                    return True
+                if key == Qt.Key.Key_Escape:
+                    if win._search_popup.is_open():
+                        win._hide_search_popup()
+                        return True
+            elif etype == QEvent.Type.FocusIn:
+                set_dynamic_prop(win._search_box, "focused", True)
+            elif etype == QEvent.Type.FocusOut:
+                set_dynamic_prop(win._search_box, "focused", False)
+                focus_w = QApplication.focusWidget()
+                if not (
+                    self._is_descendant_of(focus_w, win._search_box)
+                    or self._is_descendant_of(focus_w, win._search_popup)
+                ):
+                    win._hide_search_popup()
+            return False
+
+        if win._search_popup.is_open():
+            if etype == QEvent.Type.MouseButtonPress and isinstance(obj, QWidget):
+                if not (
+                    self._is_descendant_of(obj, win._search_box)
+                    or self._is_descendant_of(obj, win._search_popup)
+                ):
+                    win._hide_search_popup()
+            elif etype == QEvent.Type.WindowDeactivate and obj is win:
+                win._hide_search_popup()
+
+        return False
 
 
 class MainWindow(QMainWindow):
-    """App Shell for Xiaomi Recovery-to-Fastboot Studio."""
+    """App Shell for Xiaomi Recovery-to-Fastboot Studio (Cobalt Bento Light & Dark)."""
 
-    PAGE_CONVERT = 0
-    PAGE_CLOUD_EXTRACT = 1
-    PAGE_FLASH = 2
-    PAGE_QUICK_TOOLS = 3
-    PAGE_DEBLOAT = 4
-    PAGE_SCRCPY = 5
-    PAGE_VENDOR_BOOT = 6
-    PAGE_TOOLKIT = 7
-    PAGE_TERMINAL = 8
-    PAGE_TOOLS = 9
-    PAGE_SETTINGS = 10
+    PAGE_OVERVIEW = 0
+    PAGE_CONVERT = 1
+    PAGE_CLOUD_EXTRACT = 2
+    PAGE_FLASH = 3
+    PAGE_QUICK_TOOLS = 4
+    PAGE_DEBLOAT = 5
+    PAGE_SCRCPY = 6
+    PAGE_VENDOR_BOOT = 7
+    PAGE_TOOLKIT = 8
+    PAGE_TERMINAL = 9
+    PAGE_TOOLS = 10
+    PAGE_SETTINGS = 11
 
     PAGE_TITLES = (
+        "overview.page_title",
         "convert.page_title",
         "cloud.page_title",
         "flash.page_title",
@@ -78,7 +482,23 @@ class MainWindow(QMainWindow):
         "settings.page_title",
     )
 
+    PAGE_SUBTITLES = (
+        "overview.page_subtitle",
+        "convert.drop_subtitle",
+        "nav.cloud_extract",
+        "app.safety_rail_desc",
+        "overview.qk_quick_sub",
+        "overview.qk_debloat_sub",
+        "overview.qk_scrcpy_sub",
+        "overview.qk_vboot_sub",
+        "toolkit.page_title",
+        "terminal.page_title",
+        "overview.tools_detail_ready",
+        "app.subtitle",
+    )
+
     NAV_DEFS = (
+        ("grid", "nav.overview"),
         ("convert", "nav.convert"),
         ("cloud_download", "nav.cloud_extract"),
         ("flash", "nav.flash"),
@@ -92,14 +512,66 @@ class MainWindow(QMainWindow):
         ("settings", "nav.settings"),
     )
 
+    _PAGE_KEY_MAP = {
+        "overview": PAGE_OVERVIEW,
+        "convert": PAGE_CONVERT,
+        "cloud_extract": PAGE_CLOUD_EXTRACT,
+        "flash": PAGE_FLASH,
+        "quick_tools": PAGE_QUICK_TOOLS,
+        "debloat": PAGE_DEBLOAT,
+        "scrcpy": PAGE_SCRCPY,
+        "vendor_boot": PAGE_VENDOR_BOOT,
+        "toolkit": PAGE_TOOLKIT,
+        "terminal": PAGE_TERMINAL,
+        "tools": PAGE_TOOLS,
+        "settings": PAGE_SETTINGS,
+    }
+
+    _PAGE_SEARCH_KEYWORDS = (
+        # 0: PAGE_OVERVIEW
+        "overview dashboard home status device storage disk telemetry tong quan trang chu",
+        # 1: PAGE_CONVERT
+        "convert rom recovery fastboot payload payload.bin super.img super miflash hybrid fastbootd zip partition logical physical chuyen doi",
+        # 2: PAGE_CLOUD_EXTRACT
+        "cloud link url ota http range extract download remote rom payload hyperos xiaomirom lookup trich xuat tai",
+        # 3: PAGE_FLASH
+        "flash fastboot rom direct clean update wipe slot bootloader anti-brick flash_all truc tiep",
+        # 4: PAGE_QUICK_TOOLS
+        "flash quick img boot init_boot recovery vbmeta reboot edl fastboot fastbootd bootloader sideload adb khoi dong",
+        # 5: PAGE_DEBLOAT
+        "debloat debloater adb bloatware app remove uninstall disable package xiaomi miui xoa go app rac",
+        # 6: PAGE_SCRCPY
+        "scrcpy screen mirror display control record cast usb adb chieu man hinh dieu khien",
+        # 7: PAGE_VENDOR_BOOT
+        "vendor_boot vendor boot noavb no-avb avb avb0 dm-verity verity fstab patch ramdisk lz4 diff va",
+        # 8: PAGE_TOOLKIT
+        "k100 k100pm pro max tool toolkit unlock bootloader root kernelsu magisk apk zip module mo khoa",
+        # 9: PAGE_TERMINAL
+        "cmd terminal shell console command cli adb fastboot powershell dong lenh",
+        # 10: PAGE_TOOLS
+        "tools binary binaries payload-dumper fastboot adb lpmake scrcpy driver drivers usb qualcomm mediatek qcom mtk install download cong cu",
+        # 11: PAGE_SETTINGS
+        "settings config preferences language theme dark light appearance output folder url cai dat ngon ngu giao dien toi sang",
+    )
+
+    RAIL_COLLAPSED_W = 64
+    RAIL_EXPANDED_W = 228
+
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.config_store = ConfigStore()
+        # Synchronize live theme token state before constructing UI widgets
+        saved_theme = getattr(self.config_store.settings, "theme", "light") or "light"
+        T.set_mode(saved_theme, notify=False)
+
         self.i18n = I18nManager(initial_lang=self.config_store.settings.language)
         self.tool_manager = ToolManager(self.config_store.settings)
         self.device_store = DeviceStateStore(self)
 
-        self._active_page_idx: int = 0
+        self._active_page_idx: int = self.PAGE_OVERVIEW
+        self._sidebar_expanded: bool = bool(
+            getattr(self.config_store.settings, "sidebar_expanded", False)
+        )
         self._missing_core_tools: bool = False
         self._driver_status: Optional[DriverCheckResult] = None
         self._driver_check_worker: Optional[DriverCheckWorker] = None
@@ -108,17 +580,24 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(svg_icon("brand", T.accent, size=24))
-        self.resize(1340, 840)
-        self.setMinimumSize(1080, 680)
+        self.resize(1360, 860)
+        self.setMinimumSize(1120, 700)
 
         self._build_ui()
         self._wheel_filter = BlockWheelOnInputsFilter(self)
+        self._quick_search_filter = _QuickSearchEventFilter(self)
+        self._search_input.installEventFilter(self._quick_search_filter)
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self._wheel_filter)
+            app.installEventFilter(self._quick_search_filter)
+            if not app.styleSheet():
+                app.setStyleSheet(build_stylesheet())
         self._wire_device_store()
         self.i18n.subscribe(self._on_language_switched)
+        self._apply_sidebar_mode(self._sidebar_expanded, persist=False)
         self._retranslate_all()
+        self._apply_theme_visuals()
         self._tools_page.refresh_statuses(probe_versions=False)
 
         # Run non-blocking Qualcomm & MediaTek USB driver check shortly after startup (Windows only)
@@ -134,29 +613,37 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         root = QHBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        root.setContentsMargins(16, 14, 14, 16)
+        root.setSpacing(14)
 
-        # ================= LEFT NAVIGATION RAIL =================
-        rail = QFrame()
-        rail.setObjectName("NavRail")
-        rail.setFixedWidth(228)
-        rail_lay = QVBoxLayout(rail)
-        rail_lay.setContentsMargins(14, 16, 14, 14)
-        rail_lay.setSpacing(6)
+        # ================= LEFT FLOATING SIDEBAR COLUMN =================
+        self._sidebar_col_wrap = QWidget()
+        self._sidebar_col_wrap.setFixedWidth(self.RAIL_COLLAPSED_W)
+        side_col = QVBoxLayout(self._sidebar_col_wrap)
+        side_col.setContentsMargins(0, 0, 0, 0)
+        side_col.setSpacing(14)
 
-        # Brand Header
+        # Detached Brand Header (Cobalt square above floating rail)
         brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(0, 4, 0, 0)
         brand_row.setSpacing(10)
-        brand_icon = QLabel()
-        brand_icon.setFixedSize(36, 36)
-        brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        brand_icon.setPixmap(svg_pixmap("brand", T.accent, size=22))
-        brand_icon.setStyleSheet(
-            f"background-color: {T.accent_soft_bg}; border: 1px solid {T.accent_soft_border}; "
-            f"border-radius: 8px;"
-        )
-        brand_text = QVBoxLayout()
+
+        self._brand_tile = QFrame()
+        self._brand_tile.setObjectName("BrandTile")
+        self._brand_tile.setFixedSize(44, 44)
+        self._brand_tile.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._brand_tile.mouseReleaseEvent = lambda _e: self.switch_page(self.PAGE_OVERVIEW)
+        bt_lay = QHBoxLayout(self._brand_tile)
+        bt_lay.setContentsMargins(0, 0, 0, 0)
+        self._brand_icon_lbl = QLabel()
+        self._brand_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        set_themed_pixmap(self._brand_icon_lbl, "brand", "brand_fg", size=22)
+        bt_lay.addWidget(self._brand_icon_lbl)
+        apply_card_shadow(self._brand_tile, blur=16, y_offset=4)
+
+        self._brand_text_wrap = QWidget()
+        brand_text = QVBoxLayout(self._brand_text_wrap)
+        brand_text.setContentsMargins(0, 0, 0, 0)
         brand_text.setSpacing(1)
         self._brand_title = QLabel()
         self._brand_title.setObjectName("BrandTitle")
@@ -164,88 +651,155 @@ class MainWindow(QMainWindow):
         self._brand_subtitle.setObjectName("BrandSubtitle")
         brand_text.addWidget(self._brand_title)
         brand_text.addWidget(self._brand_subtitle)
-        brand_row.addWidget(brand_icon)
-        brand_row.addLayout(brand_text, 1)
-        rail_lay.addLayout(brand_row)
-        rail_lay.addSpacing(14)
 
-        # Primary Navigation Items
+        brand_row.addWidget(self._brand_tile, 0, Qt.AlignmentFlag.AlignHCenter)
+        brand_row.addWidget(self._brand_text_wrap, 1)
+        side_col.addLayout(brand_row)
+
+        # Floating Rounded Navigation Rail Capsule
+        self._rail = QFrame()
+        self._rail.setObjectName("NavRail")
+        apply_card_shadow(self._rail, blur=22, y_offset=6)
+
+        self._rail_lay = QVBoxLayout(self._rail)
+        self._rail_lay.setContentsMargins(10, 12, 10, 12)
+        self._rail_lay.setSpacing(6)
+
+        # Scrollable upper navigation icons (Overview through Tools)
+        nav_scroll = QScrollArea()
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        nav_inner = QWidget()
+        self._nav_list_lay = QVBoxLayout(nav_inner)
+        self._nav_list_lay.setContentsMargins(0, 0, 0, 0)
+        self._nav_list_lay.setSpacing(5)
+
         self._nav_buttons: list[QPushButton] = []
+        self._nav_icon_names = [d[0] for d in self.NAV_DEFS]
+
+        # Indices 0..10 in primary list; Settings (11) pinned cleanly at bottom
         for idx, (icon_name, _key) in enumerate(self.NAV_DEFS):
             btn = QPushButton()
             btn.setProperty("navItem", True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setIcon(svg_icon(icon_name, T.text_secondary, size=17))
+            btn.setIconSize(QSize(18, 18))
             btn.clicked.connect(lambda _=False, i=idx: self.switch_page(i))
-            rail_lay.addWidget(btn)
             self._nav_buttons.append(btn)
+            if idx < self.PAGE_SETTINGS:
+                self._nav_list_lay.addWidget(btn)
 
-        self._nav_icon_names = [d[0] for d in self.NAV_DEFS]
+        self._nav_list_lay.addStretch(1)
+        nav_scroll.setWidget(nav_inner)
+        self._rail_lay.addWidget(nav_scroll, 1)
 
-        rail_lay.addStretch(1)
+        # Hairline divider above bottom utility group
+        rail_div = QFrame()
+        rail_div.setProperty("divider", "horizontal")
+        self._rail_lay.addWidget(rail_div)
 
-        # Bottom Anti-Brick Policy Indicator
-        safety_card = QFrame()
-        safety_card.setObjectName("SafetyRailCard")
-        sc_lay = QVBoxLayout(safety_card)
-        sc_lay.setContentsMargins(11, 10, 11, 10)
-        sc_lay.setSpacing(4)
+        # Settings button pinned near bottom
+        self._rail_lay.addWidget(self._nav_buttons[self.PAGE_SETTINGS])
 
-        sc_hdr = QHBoxLayout()
-        sc_hdr.setSpacing(6)
-        sc_ic = QLabel()
-        sc_ic.setPixmap(svg_pixmap("shield_check", T.success_fg, size=15))
-        self._rail_safe_title = QLabel()
-        self._rail_safe_title.setStyleSheet(
-            f"background: transparent; border: none; color: {T.success_fg}; font-size: 12px; font-weight: 600;"
-        )
-        sc_hdr.addWidget(sc_ic)
-        sc_hdr.addWidget(self._rail_safe_title, 1)
+        # Expand / Collapse Sidebar Toggle Button
+        self._rail_toggle_btn = QPushButton()
+        self._rail_toggle_btn.setObjectName("RailToggleBtn")
+        self._rail_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._rail_toggle_btn.setIconSize(QSize(17, 17))
+        self._rail_toggle_btn.clicked.connect(self._toggle_sidebar)
+        self._rail_lay.addWidget(self._rail_toggle_btn)
 
-        self._rail_safe_desc = QLabel()
-        self._rail_safe_desc.setWordWrap(True)
-        self._rail_safe_desc.setStyleSheet(
-            f"background: transparent; border: none; color: {T.text_secondary}; font-size: 11px;"
-        )
-        sc_lay.addLayout(sc_hdr)
-        sc_lay.addWidget(self._rail_safe_desc)
-        rail_lay.addWidget(safety_card)
-
-        root.addWidget(rail)
+        side_col.addWidget(self._rail, 1)
+        root.addWidget(self._sidebar_col_wrap)
 
         # ================= RIGHT CONTENT COLUMN =================
         content_col = QVBoxLayout()
         content_col.setContentsMargins(0, 0, 0, 0)
-        content_col.setSpacing(0)
+        content_col.setSpacing(6)
 
-        # Top Bar
+        # Borderless Top Header floating directly on the canvas
         topbar = QFrame()
         topbar.setObjectName("TopBar")
-        topbar.setFixedHeight(56)
+        topbar.setMinimumHeight(58)
         tb_lay = QHBoxLayout(topbar)
-        tb_lay.setContentsMargins(18, 8, 18, 8)
+        tb_lay.setContentsMargins(16, 2, 18, 6)
         tb_lay.setSpacing(10)
 
+        # Left: Title + 1-line subtitle
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(1)
         self._page_title_lbl = QLabel()
         self._page_title_lbl.setObjectName("PageTitle")
-        tb_lay.addWidget(self._page_title_lbl, 1)
+        self._page_subtitle_lbl = QLabel()
+        self._page_subtitle_lbl.setObjectName("PageSubtitle")
+        title_col.addWidget(self._page_title_lbl)
+        title_col.addWidget(self._page_subtitle_lbl)
+        tb_lay.addLayout(title_col, 1)
 
         # Live Device Status Pill
         self._device_pill = StatusPill("", "neutral", "smartphone")
+        self._device_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._device_pill.mouseReleaseEvent = lambda _e: self.read_connected_device()
         tb_lay.addWidget(self._device_pill)
 
-        # Quick Read Connected Device button
+        # Quick Jump Search Pill (matches reference screenshot's search bar + dark icon button)
+        self._search_box = QFrame()
+        self._search_box.setObjectName("QuickSearchBox")
+        self._search_box.setFixedHeight(40)
+        self._search_box.setMinimumWidth(210)
+        self._search_box.setMaximumWidth(260)
+        apply_card_shadow(self._search_box, blur=14, y_offset=3)
+        sb_lay = QHBoxLayout(self._search_box)
+        sb_lay.setContentsMargins(4, 3, 4, 3)
+        sb_lay.setSpacing(4)
+
+        self._search_input = QLineEdit()
+        self._search_input.setObjectName("QuickSearchInput")
+        self._search_input.textChanged.connect(self._on_search_text_changed)
+
+        self._search_btn = QPushButton()
+        self._search_btn.setObjectName("QuickSearchBtn")
+        self._search_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._search_btn, "search", "rail_active_fg", size=15)
+        self._search_btn.clicked.connect(self._on_search_btn_clicked)
+
+        sb_lay.addWidget(self._search_input, 1)
+        sb_lay.addWidget(self._search_btn)
+        tb_lay.addWidget(self._search_box)
+
+        # Floating non-activating live autocomplete dropdown anchored below _search_box
+        self._search_popup = QuickSearchPopup(self)
+        self._search_popup.item_activated.connect(self._jump_from_search)
+
+        # Circular Refresh Device Button
         self._read_device_btn = QPushButton()
+        self._read_device_btn.setProperty("topIconBtn", True)
         self._read_device_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._read_device_btn.setIcon(svg_icon("refresh", T.text_primary, size=14))
+        set_themed_icon(self._read_device_btn, "refresh", "text_primary", size=16)
         self._read_device_btn.clicked.connect(self.read_connected_device)
+        apply_card_shadow(self._read_device_btn, blur=14, y_offset=3)
         tb_lay.addWidget(self._read_device_btn)
 
-        # Segmented VI / EN Language Switcher
+        # Light / Dark Mode Toggle Button
+        self._theme_toggle_btn = QPushButton()
+        self._theme_toggle_btn.setObjectName("ThemeToggleBtn")
+        self._theme_toggle_btn.setProperty("topIconBtn", True)
+        self._theme_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._theme_toggle_btn.clicked.connect(self.toggle_theme)
+        apply_card_shadow(self._theme_toggle_btn, blur=14, y_offset=3)
+        tb_lay.addWidget(self._theme_toggle_btn)
+
+        # Segmented VI / EN Language Pill Switcher
         lang_switch = QFrame()
         lang_switch.setObjectName("LangSwitch")
+        lang_switch.setFixedHeight(40)
+        apply_card_shadow(lang_switch, blur=14, y_offset=3)
         ls_lay = QHBoxLayout(lang_switch)
-        ls_lay.setContentsMargins(3, 3, 3, 3)
+        ls_lay.setContentsMargins(4, 4, 4, 4)
         ls_lay.setSpacing(2)
 
         self._btn_vi = QPushButton("VI")
@@ -267,7 +821,7 @@ class MainWindow(QMainWindow):
         # Non-intrusive dismissible Qualcomm & MediaTek USB driver prompt banner
         self._driver_banner_wrap = QWidget()
         banner_wrap_lay = QVBoxLayout(self._driver_banner_wrap)
-        banner_wrap_lay.setContentsMargins(16, 10, 16, 0)
+        banner_wrap_lay.setContentsMargins(16, 2, 18, 4)
         banner_wrap_lay.setSpacing(0)
         self._driver_banner = DriverAlertBanner(self.i18n)
         self._driver_banner.install_clicked.connect(self._on_install_drivers_requested)
@@ -277,9 +831,10 @@ class MainWindow(QMainWindow):
         self._driver_banner_wrap.setVisible(False)
         content_col.addWidget(self._driver_banner_wrap)
 
-        # Stacked Workspace Pages
+        # Stacked Workspace Pages (12 pages)
         self._stack = QStackedWidget()
 
+        self._overview_page = OverviewPage(self.i18n, self.config_store)
         self._convert_page = ConvertPage(
             self.i18n, self.config_store, self.tool_manager, device_store=self.device_store
         )
@@ -306,6 +861,7 @@ class MainWindow(QMainWindow):
         self._tools_page = ToolsPage(self.i18n, self.config_store, self.tool_manager)
         self._settings_page = SettingsPage(self.i18n, self.config_store)
 
+        self._stack.addWidget(self._overview_page)
         self._stack.addWidget(self._convert_page)
         self._stack.addWidget(self._cloud_extract_page)
         self._stack.addWidget(self._flash_page)
@@ -319,6 +875,10 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._settings_page)
 
         # Wire cross-page signals
+        self._overview_page.navigate_requested.connect(self._navigate_by_key)
+        self._overview_page.read_device_requested.connect(self.read_connected_device)
+        self._overview_page.check_drivers_requested.connect(self._run_driver_check)
+
         self._convert_page.open_in_flash_requested.connect(self._open_converted_in_flash)
         self._cloud_extract_page.open_in_quick_flash_requested.connect(self._open_img_in_quick_flash)
         self._cloud_extract_page.open_in_vendor_boot_requested.connect(self._open_img_in_vendor_boot)
@@ -347,31 +907,325 @@ class MainWindow(QMainWindow):
         self._tools_page.install_drivers_requested.connect(self._on_install_drivers_requested)
         self._tools_page.open_driver_url_requested.connect(self._open_driver_update_url)
         self._settings_page.language_changed.connect(self._set_language)
-        self._settings_page.settings_saved.connect(self._tools_page.sync_urls_from_settings)
+        if hasattr(self._settings_page, "theme_changed"):
+            self._settings_page.theme_changed.connect(self.set_theme_mode)
+        self._settings_page.settings_saved.connect(self._on_settings_saved)
 
         content_col.addWidget(self._stack, 1)
         root.addLayout(content_col, 1)
 
-        self.switch_page(self.PAGE_CONVERT)
+        self.switch_page(self.PAGE_OVERVIEW)
 
+    # ================= LIVE LIGHT / DARK THEME ENGINE =================
+    def toggle_theme(self) -> None:
+        next_mode = "light" if T.is_dark else "dark"
+        self.set_theme_mode(next_mode)
+
+    def set_theme_mode(self, mode: str) -> None:
+        normalized = "dark" if str(mode).strip().lower() == "dark" else "light"
+        T.set_mode(normalized, notify=True)
+        self.config_store.settings.theme = normalized
+        self.config_store.save()
+
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(build_stylesheet())
+
+        self._apply_theme_visuals()
+        if hasattr(self._settings_page, "sync_theme_combo"):
+            self._settings_page.sync_theme_combo(normalized)
+
+    def _apply_theme_visuals(self) -> None:
+        self.setWindowIcon(svg_icon("brand", T.accent, size=24))
+        refresh_widget_tree_theme(self)
+        self._refresh_nav_icons()
+        self._refresh_theme_toggle_icon()
+        self._refresh_rail_toggle_icon()
+
+    def _refresh_theme_toggle_icon(self) -> None:
+        t = self.i18n.t
+        if T.is_dark:
+            self._theme_toggle_btn.setIcon(svg_icon("sun", T.warning_fg, size=17))
+            self._theme_toggle_btn.setToolTip(t("topbar.switch_light"))
+        else:
+            self._theme_toggle_btn.setIcon(svg_icon("moon", T.text_primary, size=16))
+            self._theme_toggle_btn.setToolTip(t("topbar.switch_dark"))
+
+    def _refresh_rail_toggle_icon(self) -> None:
+        t = self.i18n.t
+        icon_name = "panel_left_close" if self._sidebar_expanded else "panel_left_open"
+        self._rail_toggle_btn.setIcon(svg_icon(icon_name, T.rail_icon_muted, size=17))
+        tip = t("nav.collapse_sidebar") if self._sidebar_expanded else t("nav.expand_sidebar")
+        self._rail_toggle_btn.setToolTip(tip)
+
+    def _refresh_nav_icons(self) -> None:
+        for idx, btn in enumerate(self._nav_buttons):
+            active = idx == self._active_page_idx
+            set_dynamic_prop(btn, "active", active)
+            color = T.rail_active_fg if active else T.rail_icon_muted
+            btn.setIcon(svg_icon(self._nav_icon_names[idx], color, size=18))
+
+    # ================= COLLAPSIBLE FLOATING SIDEBAR =================
+    def _toggle_sidebar(self) -> None:
+        self._apply_sidebar_mode(not self._sidebar_expanded, persist=True)
+
+    def _apply_sidebar_mode(self, expanded: bool, persist: bool = True) -> None:
+        self._sidebar_expanded = bool(expanded)
+        if persist:
+            self.config_store.settings.sidebar_expanded = self._sidebar_expanded
+            self.config_store.save()
+
+        self._sidebar_col_wrap.setFixedWidth(
+            self.RAIL_EXPANDED_W if self._sidebar_expanded else self.RAIL_COLLAPSED_W
+        )
+        self._brand_text_wrap.setVisible(self._sidebar_expanded)
+
+        align = Qt.AlignmentFlag(0) if self._sidebar_expanded else Qt.AlignmentFlag.AlignHCenter
+        for idx, btn in enumerate(self._nav_buttons):
+            set_dynamic_prop(btn, "compact", not self._sidebar_expanded)
+            if idx < self.PAGE_SETTINGS:
+                self._nav_list_lay.setAlignment(btn, align)
+            else:
+                self._rail_lay.setAlignment(btn, align)
+        self._rail_lay.setAlignment(self._rail_toggle_btn, align)
+
+        self._update_nav_labels()
+        self._refresh_rail_toggle_icon()
+
+    def _update_nav_labels(self) -> None:
+        t = self.i18n.t
+        for idx, (_icon, key) in enumerate(self.NAV_DEFS):
+            full_label = t(key)
+            if idx == self.PAGE_TOOLS and self._missing_core_tools:
+                display = f"{escape_btn_text(full_label)}  •"
+                tip = f"{full_label} ({t('common.missing')})"
+            else:
+                display = escape_btn_text(full_label)
+                tip = full_label
+            self._nav_buttons[idx].setToolTip(tip)
+            self._nav_buttons[idx].setText(display if self._sidebar_expanded else "")
+
+    # ================= QUICK JUMP SEARCH =================
+    def _quick_search_subtitle(self, index: int) -> str:
+        t = self.i18n.t
+        if index == self.PAGE_OVERVIEW:
+            return t("overview.page_subtitle")
+        if index == self.PAGE_CONVERT:
+            return f"{t('convert.page_title')} · payload.bin · super.img"
+        if index == self.PAGE_CLOUD_EXTRACT:
+            return t("cloud.page_title")
+        if index == self.PAGE_FLASH:
+            return t("flash.page_title")
+        if index == self.PAGE_QUICK_TOOLS:
+            return f"{t('overview.qk_quick_sub')} · recovery · edl"
+        if index == self.PAGE_DEBLOAT:
+            return t("overview.qk_debloat_sub")
+        if index == self.PAGE_SCRCPY:
+            return t("overview.qk_scrcpy_sub")
+        if index == self.PAGE_VENDOR_BOOT:
+            return t("overview.qk_vboot_sub")
+        if index == self.PAGE_TOOLKIT:
+            return t("toolkit.page_title")
+        if index == self.PAGE_TERMINAL:
+            return t("terminal.page_title")
+        if index == self.PAGE_TOOLS:
+            return t("tools.page_title")
+        if index == self.PAGE_SETTINGS:
+            return f"{t('settings.page_title')} · Light / Dark · VI / EN"
+        return t(self.PAGE_SUBTITLES[index])
+
+    def _match_quick_search(self, raw_query: str) -> List[QuickSearchMatch]:
+        t = self.i18n.t
+        norm_query = normalize_search_text(raw_query)
+        tokens = norm_query.split() if norm_query else []
+
+        translations = getattr(self.i18n, "_translations", {})
+        vi_map = translations.get("vi", {}) if isinstance(translations, dict) else {}
+        en_map = translations.get("en", {}) if isinstance(translations, dict) else {}
+
+        scored: List[tuple[int, int, QuickSearchMatch]] = []
+        for idx, (icon_name, nav_key) in enumerate(self.NAV_DEFS):
+            title = t(nav_key)
+            subtitle = self._quick_search_subtitle(idx)
+            keywords = self._PAGE_SEARCH_KEYWORDS[idx]
+            match = QuickSearchMatch(
+                page_index=idx,
+                icon_name=icon_name,
+                title=title,
+                subtitle=subtitle,
+                keywords=keywords,
+            )
+
+            if not tokens:
+                scored.append((0, idx, match))
+                continue
+
+            page_title_key = self.PAGE_TITLES[idx]
+            nav_texts = (
+                normalize_search_text(title),
+                normalize_search_text(vi_map.get(nav_key, "")),
+                normalize_search_text(en_map.get(nav_key, "")),
+            )
+            page_texts = (
+                normalize_search_text(t(page_title_key)),
+                normalize_search_text(vi_map.get(page_title_key, "")),
+                normalize_search_text(en_map.get(page_title_key, "")),
+            )
+            sub_norm = normalize_search_text(subtitle)
+            kw_norm = normalize_search_text(keywords)
+            kw_words = kw_norm.split()
+            kw_subwords = [w for w in re.split(r"[\s._/\-·]+", f"{kw_norm} {sub_norm}") if w]
+
+            worst_tier = 0
+            all_matched = True
+            for tok in tokens:
+                if any(
+                    txt.startswith(tok)
+                    or any(w.startswith(tok) for w in re.split(r"[\s._/\-·]+", txt))
+                    for txt in nav_texts
+                    if txt
+                ):
+                    tok_tier = 0
+                elif any(tok in txt for txt in nav_texts if txt):
+                    tok_tier = 1
+                elif any(tok in txt for txt in page_texts if txt):
+                    tok_tier = 2
+                elif any(w.startswith(tok) for w in kw_words) or any(
+                    w.startswith(tok) for w in kw_subwords
+                ):
+                    tok_tier = 3
+                else:
+                    all_matched = False
+                    break
+                worst_tier = max(worst_tier, tok_tier)
+
+            if not all_matched:
+                continue
+
+            rank = worst_tier * 10
+            if any(txt.startswith(norm_query) for txt in nav_texts if txt):
+                rank -= 5
+            elif any(norm_query in txt for txt in nav_texts if txt):
+                rank -= 2
+
+            scored.append((rank, idx, match))
+
+        scored.sort(key=lambda entry: (entry[0], entry[1]))
+        return [entry[2] for entry in scored]
+
+    def _position_search_popup(self) -> None:
+        popup_w = max(self._search_box.width(), QuickSearchPopup.PREFERRED_WIDTH, QuickSearchPopup.MIN_WIDTH)
+        origin = self._search_box.mapTo(self, QPoint(0, self._search_box.height() + 6))
+        win_w = self.width()
+        win_h = self.height()
+        if win_w > 0:
+            x = max(12, min(origin.x(), win_w - popup_w - 14))
+        else:
+            x = origin.x()
+        if win_h > 0:
+            avail_h = max(120, win_h - origin.y() - 16)
+            popup_h = min(self._search_popup.preferred_height(), avail_h)
+        else:
+            popup_h = self._search_popup.preferred_height()
+        self._search_popup.setGeometry(x, origin.y(), popup_w, popup_h)
+        self._search_popup.raise_()
+
+    def _open_search_popup(self, query: str, show_when_empty: bool = False) -> None:
+        if not query.strip() and not show_when_empty:
+            self._hide_search_popup()
+            return
+        matches = self._match_quick_search(query)
+        self._search_popup.set_results(matches, self.i18n.t("topbar.search_no_results"))
+        self._position_search_popup()
+        self._search_popup.show()
+        self._search_popup.raise_()
+
+    def _hide_search_popup(self) -> None:
+        if hasattr(self, "_search_popup") and self._search_popup.is_open():
+            self._search_popup.hide()
+
+    def _reposition_search_popup_if_open(self) -> None:
+        if hasattr(self, "_search_popup") and self._search_popup.is_open():
+            self._position_search_popup()
+
+    def _on_search_text_changed(self, text: str) -> None:
+        if text.strip():
+            self._open_search_popup(text, show_when_empty=False)
+        else:
+            self._hide_search_popup()
+
+    def _on_search_btn_clicked(self) -> None:
+        query = self._search_input.text()
+        if self._search_popup.is_open() and not query.strip():
+            self._hide_search_popup()
+            return
+        self._search_input.setFocus(Qt.FocusReason.MouseFocusReason)
+        self._open_search_popup(query, show_when_empty=True)
+
+    def _activate_quick_search_selection(self) -> None:
+        query = self._search_input.text().strip()
+        if not self._search_popup.is_open():
+            if not query:
+                self._open_search_popup("", show_when_empty=True)
+                return
+            matches = self._match_quick_search(query)
+            if not matches:
+                self._open_search_popup(query, show_when_empty=False)
+                return
+            self._jump_from_search(matches[0].page_index)
+            return
+
+        target_idx = self._search_popup.highlighted_page_index()
+        if target_idx is not None:
+            self._jump_from_search(target_idx)
+
+    def _run_quick_jump(self) -> None:
+        self._activate_quick_search_selection()
+
+    def _jump_from_search(self, index: int) -> None:
+        self._hide_search_popup()
+        self._search_input.blockSignals(True)
+        self._search_input.clear()
+        self._search_input.blockSignals(False)
+        self.switch_page(index)
+
+    def _jump_from_menu(self, index: int) -> None:
+        self._jump_from_search(index)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._reposition_search_popup_if_open()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if hasattr(self, "_search_popup") and self._search_popup.is_open():
+            QTimer.singleShot(0, self._reposition_search_popup_if_open)
+
+    def _navigate_by_key(self, page_key: str) -> None:
+        idx = self._PAGE_KEY_MAP.get(page_key)
+        if idx is not None:
+            self.switch_page(idx)
+
+    # ================= NAVIGATION & DEVICE STORE =================
     def _wire_device_store(self) -> None:
         self.device_store.device_changed.connect(self._on_device_changed)
         self.device_store.reading_changed.connect(self._on_device_reading_changed)
         self.device_store.read_failed.connect(self._on_device_read_failed)
 
     def switch_page(self, index: int) -> None:
+        if hasattr(self, "_search_popup") and self._search_popup.is_open():
+            self._hide_search_popup()
         self._active_page_idx = index
         self._stack.setCurrentIndex(index)
-        for idx, btn in enumerate(self._nav_buttons):
-            active = idx == index
-            set_dynamic_prop(btn, "active", active)
-            color = T.accent if active else T.text_secondary
-            btn.setIcon(svg_icon(self._nav_icon_names[idx], color, size=17))
+        self._refresh_nav_icons()
         self._nav_buttons[index].setFocus(Qt.FocusReason.OtherFocusReason)
         self._page_title_lbl.setText(self.i18n.t(self.PAGE_TITLES[index]))
+        self._page_subtitle_lbl.setText(self.i18n.t(self.PAGE_SUBTITLES[index]))
 
-        if index == self.PAGE_FLASH:
-            # Always preserve & render cached device state immediately; auto-read if empty or missing slot.
+        if index == self.PAGE_OVERVIEW:
+            self._overview_page.refresh_workspace_metrics()
+            self._overview_page.set_device_info(self.device_store.device_info)
+        elif index == self.PAGE_FLASH:
             self._flash_page.sync_from_device_store()
             dev = self.device_store.device_info
             if dev and dev.is_fastboot and not dev.current_slot and not self.device_store.is_reading:
@@ -421,21 +1275,26 @@ class MainWindow(QMainWindow):
         self._settings_page.sync_language_combo(lang)
         self._retranslate_all()
 
+    def _on_settings_saved(self) -> None:
+        self._tools_page.sync_urls_from_settings()
+        self._overview_page.refresh_workspace_metrics()
+
     def _retranslate_all(self) -> None:
         t = self.i18n.t
         self._brand_title.setText(t("app.short_title"))
         self._brand_subtitle.setText(t("app.subtitle"))
-        self._rail_safe_title.setText(t("app.safety_rail_title"))
-        self._rail_safe_desc.setText(t("app.safety_rail_desc"))
+        self._brand_tile.setToolTip(f"{t('app.short_title')} — {t('nav.overview')}")
 
-        for idx, (_icon, key) in enumerate(self.NAV_DEFS):
-            label = escape_btn_text(t(key))
-            if idx == self.PAGE_TOOLS and self._missing_core_tools:
-                label = f"{label}  •"
-            self._nav_buttons[idx].setText(label)
+        self._update_nav_labels()
+        self._refresh_rail_toggle_icon()
+        self._refresh_theme_toggle_icon()
 
         self._page_title_lbl.setText(t(self.PAGE_TITLES[self._active_page_idx]))
-        self._read_device_btn.setText(
+        self._page_subtitle_lbl.setText(t(self.PAGE_SUBTITLES[self._active_page_idx]))
+        self._search_input.setPlaceholderText(t("topbar.search_placeholder"))
+        if hasattr(self, "_search_popup") and self._search_popup.is_open():
+            self._open_search_popup(self._search_input.text(), show_when_empty=True)
+        self._read_device_btn.setToolTip(
             t("topbar.reading_device")
             if self.device_store.is_reading
             else t("topbar.read_device")
@@ -447,6 +1306,7 @@ class MainWindow(QMainWindow):
 
         self._refresh_device_pill()
         self._driver_banner.retranslate()
+        self._overview_page.retranslate()
         self._convert_page.retranslate()
         self._cloud_extract_page.retranslate()
         self._flash_page.retranslate()
@@ -465,10 +1325,8 @@ class MainWindow(QMainWindow):
             and statuses.get("platform_tools", ToolStatus("platform_tools", "", False)).found
         )
         self._missing_core_tools = not core_ok
-        tools_label = escape_btn_text(self.i18n.t("nav.tools"))
-        if self._missing_core_tools:
-            tools_label = f"{tools_label}  •"
-        self._nav_buttons[self.PAGE_TOOLS].setText(tools_label)
+        self._update_nav_labels()
+        self._overview_page.set_tool_statuses(statuses)
         self._scrcpy_page.refresh_tool_status()
         self._settings_page.sync_urls_from_settings()
 
@@ -493,15 +1351,14 @@ class MainWindow(QMainWindow):
     def _on_device_reading_changed(self, reading: bool) -> None:
         t = self.i18n.t
         self._read_device_btn.setEnabled(not reading)
-        self._read_device_btn.setText(
+        self._read_device_btn.setToolTip(
             t("topbar.reading_device") if reading else t("topbar.read_device")
         )
 
     def _on_device_changed(self, info: Optional[DeviceInfo]) -> None:
         self._refresh_device_pill()
+        self._overview_page.set_device_info(info)
         self._toolkit_page.set_connected_device(info)
-        # On Windows: if no device was detected and driver status hasn't confirmed all installed,
-        # trigger a lightweight background driver check (respecting session dismissal).
         if IS_WINDOWS and (info is None or not info.is_connected) and not self._driver_banner_dismissed:
             if self._driver_status is None:
                 self._run_driver_check()
@@ -570,6 +1427,7 @@ class MainWindow(QMainWindow):
         if self._driver_check_worker and self._driver_check_worker.isRunning():
             return
         self._tools_page.set_driver_status(None)
+        self._overview_page.set_driver_status(None)
         worker = DriverCheckWorker(parent=self)
         worker.checked.connect(self._on_driver_checked)
         self._driver_check_worker = worker
@@ -578,6 +1436,7 @@ class MainWindow(QMainWindow):
     def _on_driver_checked(self, result: DriverCheckResult) -> None:
         self._driver_status = result
         self._tools_page.set_driver_status(result)
+        self._overview_page.set_driver_status(result)
         if result.all_required_installed:
             self._driver_banner_wrap.setVisible(False)
             self._tools_page.append_log("OK", self.i18n.t("drivers.status_already"))
@@ -601,7 +1460,6 @@ class MainWindow(QMainWindow):
             return
         t = self.i18n.t
 
-        # Refresh local package check before prompting UAC
         drv_dir, inf_files, installers = discover_local_driver_packages()
         if self._driver_status and self._driver_status.all_required_installed:
             self._tools_page.append_log("OK", t("drivers.status_already"))
@@ -694,6 +1552,12 @@ class MainWindow(QMainWindow):
             self._toolkit_page.cancel_active_jobs()
             self._tools_page.cancel_active_jobs()
         self._terminal_page.shutdown()
+        app = QApplication.instance()
+        if app is not None:
+            if hasattr(self, "_wheel_filter"):
+                app.removeEventFilter(self._wheel_filter)
+            if hasattr(self, "_quick_search_filter"):
+                app.removeEventFilter(self._quick_search_filter)
         if self._driver_check_worker and self._driver_check_worker.isRunning():
             self._driver_check_worker.wait(1500)
         event.accept()

@@ -67,6 +67,8 @@ from ui.widgets import (
     WrappedCheckBox,
     escape_btn_text,
     set_dynamic_prop,
+    set_themed_icon,
+    set_themed_pixmap,
 )
 
 
@@ -93,26 +95,24 @@ class VendorBootDropZone(QFrame):
         empty_lay.setSpacing(12)
 
         ic_lbl = QLabel()
-        ic_lbl.setFixedSize(36, 36)
+        ic_lbl.setFixedSize(38, 38)
         ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ic_lbl.setPixmap(svg_pixmap("shield_off", T.accent, size=21))
-        ic_lbl.setStyleSheet(
-            f"background-color: {T.accent_soft_bg}; border: 1px solid {T.accent_soft_border}; border-radius: 8px;"
-        )
+        ic_lbl.setProperty("iconBadge", "accent")
+        set_themed_pixmap(ic_lbl, "shield_off", "accent", size=20)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
         self._title_lbl = QLabel()
-        self._title_lbl.setStyleSheet(f"font-size: 14px; font-weight: 600; color: {T.text_primary};")
+        self._title_lbl.setProperty("role", "sectionTitle")
         self._subtitle_lbl = QLabel()
-        self._subtitle_lbl.setStyleSheet(f"font-size: 12px; color: {T.text_secondary};")
+        self._subtitle_lbl.setProperty("role", "secondary")
         self._subtitle_lbl.setWordWrap(True)
         text_col.addWidget(self._title_lbl)
         text_col.addWidget(self._subtitle_lbl)
 
         self._pick_btn = QPushButton()
         self._pick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._pick_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._pick_btn, "folder", "text_primary", size=14)
         self._pick_btn.clicked.connect(self._browse)
 
         empty_lay.addWidget(ic_lbl)
@@ -127,27 +127,23 @@ class VendorBootDropZone(QFrame):
         loaded_lay.setSpacing(12)
 
         loaded_ic = QLabel()
-        loaded_ic.setFixedSize(34, 34)
+        loaded_ic.setFixedSize(36, 36)
         loaded_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        loaded_ic.setPixmap(svg_pixmap("file_check", T.success_fg, size=19))
-        loaded_ic.setStyleSheet(
-            f"background-color: {T.success_bg}; border: 1px solid {T.success_border}; border-radius: 8px;"
-        )
+        loaded_ic.setProperty("iconBadge", "success")
+        set_themed_pixmap(loaded_ic, "file_check", "success_fg", size=18)
 
         info_col = QVBoxLayout()
         info_col.setSpacing(2)
         self._file_name_lbl = QLabel()
-        self._file_name_lbl.setStyleSheet(
-            f"font-family: {T.font_mono}; font-size: 12px; font-weight: 600; color: {T.text_primary};"
-        )
+        self._file_name_lbl.setProperty("role", "mono")
         self._file_path_lbl = QLabel()
-        self._file_path_lbl.setStyleSheet(f"font-size: 12px; color: {T.text_muted};")
+        self._file_path_lbl.setProperty("role", "muted")
         info_col.addWidget(self._file_name_lbl)
         info_col.addWidget(self._file_path_lbl)
 
         self._change_btn = QPushButton()
         self._change_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._change_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._change_btn, "folder", "text_primary", size=14)
         self._change_btn.clicked.connect(self._browse)
 
         loaded_lay.addWidget(loaded_ic)
@@ -311,7 +307,7 @@ class VendorBootPage(QWidget):
 
         ins_hdr = QHBoxLayout()
         ins_ic = QLabel()
-        ins_ic.setPixmap(svg_pixmap("layers", T.accent, size=16))
+        set_themed_pixmap(ins_ic, "layers", "accent", size=16)
         self._inspect_title_lbl = QLabel()
         self._inspect_title_lbl.setProperty("role", "sectionTitle")
         self._avb_status_pill = StatusPill("—", "neutral", "info")
@@ -395,7 +391,7 @@ class VendorBootPage(QWidget):
 
         p_hdr = QHBoxLayout()
         p_ic = QLabel()
-        p_ic.setPixmap(svg_pixmap("tools", T.accent, size=16))
+        set_themed_pixmap(p_ic, "tools", "accent", size=16)
         self._patch_title_lbl = QLabel()
         self._patch_title_lbl.setProperty("role", "sectionTitle")
         p_hdr.addWidget(p_ic)
@@ -410,7 +406,7 @@ class VendorBootPage(QWidget):
         self._out_path_input.setProperty("mono", True)
         self._out_browse_btn = QPushButton()
         self._out_browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._out_browse_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._out_browse_btn, "folder", "text_primary", size=14)
         self._out_browse_btn.clicked.connect(self._browse_output_path)
         out_row.addWidget(self._out_path_input, 1)
         out_row.addWidget(self._out_browse_btn)
@@ -438,13 +434,13 @@ class VendorBootPage(QWidget):
         self._patch_btn = QPushButton()
         self._patch_btn.setProperty("variant", "primary")
         self._patch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._patch_btn.setIcon(svg_icon("play", T.accent_on, size=14))
+        set_themed_icon(self._patch_btn, "play", "accent_on", size=14)
         self._patch_btn.setEnabled(False)
         self._patch_btn.clicked.connect(self._start_patch)
 
         self._verify_btn = QPushButton()
         self._verify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._verify_btn.setIcon(svg_icon("shield_check", T.text_primary, size=14))
+        set_themed_icon(self._verify_btn, "shield_check", "text_primary", size=14)
         self._verify_btn.setEnabled(False)
         self._verify_btn.clicked.connect(self._start_verify)
 
@@ -493,7 +489,7 @@ class VendorBootPage(QWidget):
         self._diff_a_input.setProperty("mono", True)
         self._diff_a_btn = QPushButton()
         self._diff_a_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._diff_a_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._diff_a_btn, "folder", "text_primary", size=14)
         self._diff_a_btn.clicked.connect(lambda: self._browse_diff_img("a"))
 
         self._diff_b_lbl = QLabel()
@@ -502,13 +498,13 @@ class VendorBootPage(QWidget):
         self._diff_b_input.setProperty("mono", True)
         self._diff_b_btn = QPushButton()
         self._diff_b_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._diff_b_btn.setIcon(svg_icon("folder", T.text_primary, size=14))
+        set_themed_icon(self._diff_b_btn, "folder", "text_primary", size=14)
         self._diff_b_btn.clicked.connect(lambda: self._browse_diff_img("b"))
 
         self._diff_run_btn = QPushButton()
         self._diff_run_btn.setProperty("variant", "primary")
         self._diff_run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._diff_run_btn.setIcon(svg_icon("git_compare", T.accent_on, size=14))
+        set_themed_icon(self._diff_run_btn, "git_compare", "accent_on", size=14)
         self._diff_run_btn.clicked.connect(self._start_diff)
 
         pk_lay.addWidget(self._diff_a_lbl, 1, 0)
@@ -562,6 +558,9 @@ class VendorBootPage(QWidget):
         lay.addWidget(self._diff_res_panel, 1)
         scroll.setWidget(container)
         return scroll
+
+    def apply_theme(self) -> None:
+        self._switch_submode(self._sub_stack.currentIndex())
 
     def _switch_submode(self, idx: int) -> None:
         self._sub_stack.setCurrentIndex(idx)

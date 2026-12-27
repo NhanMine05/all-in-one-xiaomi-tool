@@ -26,8 +26,8 @@ from core.i18n import I18nManager
 from core.k100_toolkit import get_default_k100_root
 from core.models import IS_WINDOWS, get_app_root
 from core.tool_manager import ToolManager
-from ui.icons import svg_icon
-from ui.theme import TOKENS as T
+from ui.theme import TOKENS as T, apply_card_shadow
+from ui.widgets import set_themed_icon
 
 
 def collect_tool_path_dirs(tool_manager: ToolManager) -> List[str]:
@@ -221,26 +221,31 @@ class TerminalPage(QWidget):
         # Top toolbar panel
         top = QFrame()
         top.setProperty("panel", True)
+        apply_card_shadow(top, blur=16, y_offset=4)
         tl = QVBoxLayout(top)
-        tl.setContentsMargins(12, 10, 12, 10)
+        tl.setContentsMargins(14, 12, 14, 12)
         tl.setSpacing(8)
 
         row1 = QHBoxLayout()
         row1.setSpacing(8)
         self._cwd_lbl = QLabel()
-        self._cwd_lbl.setStyleSheet(f"color: {T.text_secondary}; font-size: 12px;")
+        self._cwd_lbl.setProperty("role", "secondary")
         self._cwd_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._btn_cwd = QPushButton()
-        self._btn_cwd.setIcon(svg_icon("folder", T.text_primary, size=14))
+        self._btn_cwd.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._btn_cwd, "folder", "text_primary", size=14)
         self._btn_cwd.clicked.connect(self._choose_cwd)
         self._btn_external = QPushButton()
-        self._btn_external.setIcon(svg_icon("external_link", T.text_primary, size=14))
+        self._btn_external.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._btn_external, "external_link", "text_primary", size=14)
         self._btn_external.clicked.connect(self._open_external_cmd)
         self._btn_restart = QPushButton()
-        self._btn_restart.setIcon(svg_icon("refresh", T.text_primary, size=14))
+        self._btn_restart.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._btn_restart, "refresh", "text_primary", size=14)
         self._btn_restart.clicked.connect(self.restart_shell)
         self._btn_stop = QPushButton()
         self._btn_stop.setProperty("variant", "danger")
+        self._btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_stop.clicked.connect(self.stop_shell)
         row1.addWidget(self._cwd_lbl, 1)
         row1.addWidget(self._btn_cwd)
@@ -252,7 +257,7 @@ class TerminalPage(QWidget):
         row2 = QHBoxLayout()
         row2.setSpacing(6)
         self._quick_lbl = QLabel()
-        self._quick_lbl.setStyleSheet(f"color: {T.text_secondary}; font-size: 12px;")
+        self._quick_lbl.setProperty("role", "secondary")
         row2.addWidget(self._quick_lbl)
         for label, cmd in self.QUICK_COMMANDS:
             b = QPushButton(label)
@@ -263,11 +268,13 @@ class TerminalPage(QWidget):
         row2.addStretch(1)
         self._btn_copy = QPushButton()
         self._btn_copy.setProperty("variant", "subtle")
-        self._btn_copy.setIcon(svg_icon("copy", T.text_secondary, size=13))
+        self._btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._btn_copy, "copy", "text_secondary", size=13)
         self._btn_copy.clicked.connect(self._copy_output)
         self._btn_clear = QPushButton()
         self._btn_clear.setProperty("variant", "subtle")
-        self._btn_clear.setIcon(svg_icon("trash", T.text_secondary, size=13))
+        self._btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._btn_clear, "trash", "text_secondary", size=13)
         self._btn_clear.clicked.connect(self._output_clear)
         row2.addWidget(self._btn_copy)
         row2.addWidget(self._btn_clear)
@@ -277,8 +284,9 @@ class TerminalPage(QWidget):
         # Monospace terminal output console
         console_frame = QFrame()
         console_frame.setProperty("panel", True)
+        apply_card_shadow(console_frame, blur=16, y_offset=4)
         cl = QVBoxLayout(console_frame)
-        cl.setContentsMargins(10, 10, 10, 10)
+        cl.setContentsMargins(14, 12, 14, 12)
         cl.setSpacing(8)
 
         self._output = _DropTextEdit()
@@ -295,16 +303,18 @@ class TerminalPage(QWidget):
         # Command input bar
         in_row = QHBoxLayout()
         in_row.setSpacing(8)
-        prompt = QLabel(">")
-        prompt.setStyleSheet(f"color: {T.accent}; font-weight: 700; font-family: monospace; font-size: 14px;")
+        self._prompt_lbl = QLabel(">")
+        self._prompt_lbl.setProperty("role", "accent")
+        self._prompt_lbl.setFont(mono)
         self._input = _CommandLineEdit()
         self._input.setFont(mono)
         self._input.returnPressed.connect(self._on_submit)
         self._input.clear_requested.connect(self._output_clear)
         self._btn_send = QPushButton()
         self._btn_send.setProperty("variant", "primary")
+        self._btn_send.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_send.clicked.connect(self._on_submit)
-        in_row.addWidget(prompt)
+        in_row.addWidget(self._prompt_lbl)
         in_row.addWidget(self._input, 1)
         in_row.addWidget(self._btn_send)
         cl.addLayout(in_row)
