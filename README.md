@@ -14,14 +14,14 @@ Chọn ngôn ngữ / Choose language:
   - [Tải về & Yêu cầu](#vi-yeu-cau)
   - [Phần 1: Cài đặt công cụ & Chuyển đổi ROM](#vi-phan-1)
   - [Phần 2: Flash ROM trực tiếp](#vi-phan-2)
-  - [Các tiện ích bổ sung (v1.5.0)](#vi-tien-ich)
+  - [Các tiện ích bổ sung (v1.5.1)](#vi-tien-ich)
   - [Cài đặt trên Linux (CachyOS / Arch & Ubuntu / Debian)](#vi-linux)
   - [Lưu ý an toàn quan trọng](#vi-luu-y)
 - [English](#english)
   - [Download & Requirements](#en-requirements)
   - [Part 1: Setup Tools & Convert ROM](#en-part-1)
   - [Part 2: Direct Flash ROM](#en-part-2)
-  - [Extra Tools (v1.5.0)](#en-extras)
+  - [Extra Tools (v1.5.1)](#en-extras)
   - [Linux Installation (CachyOS / Arch & Ubuntu / Debian)](#en-linux)
   - [Important Safety Notes](#en-notes)
 - [Chạy từ mã nguồn / Build from Source](#build-from-source)
@@ -44,7 +44,7 @@ Công cụ đa nền tảng (**Windows 10/11 & Linux x64**) giúp chuyển đổ
 - **Tải ứng dụng tại [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
   - **Windows 10/11 (x64):** `XiaomiRecoveryToFastbootStudio.exe`
   - **Linux CachyOS / Arch (x64):** `XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz` *(hoặc cài native bằng `packaging/linux/PKGBUILD`)*
-  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.0_amd64.deb`
+  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.1_amd64.deb`
 - Điện thoại Xiaomi / Redmi / POCO **đã mở khóa Bootloader** (nếu flash ROM / `.img`).
 - Tệp Recovery `ROM.zip` (chứa `payload.bin`) **đúng mã máy (codename)**.
 - Cáp USB truyền dữ liệu ổn định và pin điện thoại trên **60%**.
@@ -99,7 +99,7 @@ output/
 7. Bấm **Bắt đầu Flash ROM**, tích xác nhận trong hộp thoại cảnh báo và chờ chạy xong. **Không rút cáp USB trong lúc flash.**
 
 <a id="vi-tien-ich"></a>
-## Các tiện ích bổ sung (v1.5.0)
+## Các tiện ích bổ sung (v1.5.1)
 
 - **Giao diện "Cobalt Bento" (Sáng / Tối):** chuyển theme tức thì từ thanh trên cùng hoặc Cài đặt, icon tự đổi màu và ghi nhớ lựa chọn; thanh điều hướng nổi thu gọn/mở rộng cùng **tìm nhanh không dấu** (`↑` `↓` `Enter` `Esc`).
 - **Tab Tổng quan (`Overview`):** KPI thiết bị / Bootloader / công cụ / dung lượng ổ xuất, gauge tiến độ bộ công cụ, trạng thái driver USB và lối tắt 1 chạm tới các công cụ chính.
@@ -138,7 +138,7 @@ output/
   ```
 - **Ubuntu / Debian / Linux Mint (gói `.deb`):**
   ```bash
-  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.5.0_amd64.deb
+  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.5.1_amd64.deb
   xiaomi-recovery-to-fastboot
   ```
 
@@ -169,7 +169,7 @@ A cross-platform (**Windows 10/11 & Linux x64**) desktop workstation for convert
 - **Download from [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
   - **Windows 10/11 (x64):** `XiaomiRecoveryToFastbootStudio.exe`
   - **Linux CachyOS / Arch (x64):** `XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz` *(or native `packaging/linux/PKGBUILD`)*
-  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.0_amd64.deb`
+  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.1_amd64.deb`
 - A Xiaomi / Redmi / POCO device with an **unlocked bootloader** (for ROM / `.img` flashing).
 - A `payload.bin`-based Recovery `ROM.zip` matching your exact **device codename**.
 - A reliable data-transfer USB cable and battery level above **60%**.
@@ -224,7 +224,7 @@ output/
 7. Click **Start Direct Flash**, complete the **double confirmation** dialog, and wait until finished. **Do not unplug USB during flashing.**
 
 <a id="en-extras"></a>
-## Extra Tools (v1.5.0)
+## Extra Tools (v1.5.1)
 
 - **"Cobalt Bento" interface (Light / Dark):** instant theme switching from the top bar or Settings with live icon re-tinting and a persisted preference; floating collapsible nav rail plus **diacritic-insensitive Quick-Jump Search** (`↑` `↓` `Enter` `Esc`).
 - **Overview tab:** live KPIs for device / bootloader / tools / output drive, a toolchain gauge, USB driver status, and 1-click shortcuts to the main tools.
@@ -263,7 +263,7 @@ output/
   ```
 - **Ubuntu / Debian / Linux Mint (`.deb`):**
   ```bash
-  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.5.0_amd64.deb
+  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.5.1_amd64.deb
   xiaomi-recovery-to-fastboot
   ```
 
