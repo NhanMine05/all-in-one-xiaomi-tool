@@ -181,8 +181,8 @@ jobs:
       - name: Publish GitHub Release on tag push
         uses: softprops/action-gh-release@v2
         with:
-          name: "v1.3.2 — Tách riêng bỏ qua modem & modemfirmware"
-          body_path: RELEASE_NOTES_v1.3.2.md
+          name: "v1.4.0 — Trích xuất ROM từ Link (HTTP Range) & Cải tiến Direct Flash"
+          body_path: RELEASE_NOTES_v1.4.0.md
           files: |
             release-assets/XiaomiRecoveryToFastbootStudio.exe
             release-assets/XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz

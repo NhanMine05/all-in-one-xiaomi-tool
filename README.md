@@ -14,14 +14,14 @@ Chọn ngôn ngữ / Choose language:
   - [Tải về & Yêu cầu](#vi-yeu-cau)
   - [Phần 1: Cài đặt công cụ & Chuyển đổi ROM](#vi-phan-1)
   - [Phần 2: Flash ROM trực tiếp](#vi-phan-2)
-  - [Các tiện ích bổ sung (v1.2.0)](#vi-tien-ich)
+  - [Các tiện ích bổ sung (v1.4.0)](#vi-tien-ich)
   - [Cài đặt trên Linux (CachyOS / Arch & Ubuntu / Debian)](#vi-linux)
   - [Lưu ý an toàn quan trọng](#vi-luu-y)
 - [English](#english)
   - [Download & Requirements](#en-requirements)
   - [Part 1: Setup Tools & Convert ROM](#en-part-1)
   - [Part 2: Direct Flash ROM](#en-part-2)
-  - [Extra Tools (v1.2.0)](#en-extras)
+  - [Extra Tools (v1.4.0)](#en-extras)
   - [Linux Installation (CachyOS / Arch & Ubuntu / Debian)](#en-linux)
   - [Important Safety Notes](#en-notes)
 - [Chạy từ mã nguồn / Build from Source](#build-from-source)
@@ -31,7 +31,7 @@ Chọn ngôn ngữ / Choose language:
 <a id="tieng-viet"></a>
 # Tiếng Việt
 
-Công cụ đa nền tảng (**Windows 10/11 & Linux x64**) giúp chuyển đổi **Recovery ROM (`.zip` chứa `payload.bin`, MIUI 13–14+ / HyperOS A/B & Virtual A/B)** sang **Fastboot ROM** sẵn sàng flash (hỗ trợ cả **Hybrid Fastboot `fastbootd`** và **MiFlash `super.img`**), kèm trình Flash trực tiếp, nhận diện ADB/Fastboot, Reboot nhanh mọi chế độ, flash lẻ `.img`, **Xoá App Rác Xiaomi qua ADB**, **Scrcpy**, và vá **Vendor Boot No-AVB**.
+Công cụ đa nền tảng (**Windows 10/11 & Linux x64**) giúp chuyển đổi **Recovery ROM (`.zip` chứa `payload.bin`, MIUI 13–14+ / HyperOS A/B & Virtual A/B)** sang **Fastboot ROM** sẵn sàng flash (hỗ trợ cả **Hybrid Fastboot `fastbootd`** và **MiFlash `super.img`**), tích hợp **Trích xuất tệp/phân vùng trực tiếp từ Link ROM (HTTP Range)**, trình Flash trực tiếp, nhận diện ADB/Fastboot, Reboot nhanh mọi chế độ, flash lẻ `.img`, **Xoá App Rác Xiaomi qua ADB**, **Scrcpy**, và vá **Vendor Boot No-AVB**.
 
 > [!WARNING]
 > Flash ROM có thể xóa toàn bộ dữ liệu hoặc gây treo máy nếu chọn sai bản ROM/mã máy. Hãy sao lưu dữ liệu quan trọng trước khi thực hiện và tự chịu trách nhiệm với thiết bị của mình.
@@ -44,7 +44,7 @@ Công cụ đa nền tảng (**Windows 10/11 & Linux x64**) giúp chuyển đổ
 - **Tải ứng dụng tại [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
   - **Windows 10/11 (x64):** `XiaomiRecoveryToFastbootStudio.exe`
   - **Linux CachyOS / Arch (x64):** `XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz` *(hoặc cài native bằng `packaging/linux/PKGBUILD`)*
-  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.3.2_amd64.deb`
+  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.4.0_amd64.deb`
 - Điện thoại Xiaomi / Redmi / POCO **đã mở khóa Bootloader** (nếu flash ROM / `.img`).
 - Tệp Recovery `ROM.zip` (chứa `payload.bin`) **đúng mã máy (codename)**.
 - Cáp USB truyền dữ liệu ổn định và pin điện thoại trên **60%**.
@@ -96,10 +96,14 @@ output/
    - **Cập nhật (Giữ dữ liệu):** Giữ lại ảnh, ứng dụng, dữ liệu cá nhân.
    - **Flash sạch (Xóa toàn bộ dữ liệu):** Xóa `metadata` và `userdata` (bắt buộc khi chuyển vùng ROM hoặc cài mới).
 6. *(Tùy chọn)* Tích bỏ qua phân vùng như `abl`, `init_boot`, `modem / modemfirmware`, `boot.img` và bật/tắt **Tự động khởi động lại sau khi flash**.
-7. Bấm **Bắt đầu Flash ROM**, hoàn tất hộp thoại **xác nhận kép** (gõ đúng mã máy) và chờ chạy xong. **Không rút cáp USB trong lúc flash.**
+7. Bấm **Bắt đầu Flash ROM**, tích xác nhận trong hộp thoại cảnh báo và chờ chạy xong. **Không rút cáp USB trong lúc flash.**
 
 <a id="vi-tien-ich"></a>
-## Các tiện ích bổ sung (v1.2.0)
+## Các tiện ích bổ sung (v1.4.0)
+
+- **Trích xuất từ Link (`Cloud Extractor`):**
+  - Đọc trực tiếp mục lục `.zip` và Android OTA `payload.bin` (`CrAU` v2) từ link HTTP/HTTPS qua giao thức **HTTP Range (`206 Partial Content`)** để trích xuất lẻ từng phân vùng (`boot.img`, `init_boot.img`, `vendor_boot.img`, `vbmeta.img`...) mà **không cần tải cả gói ROM 6–9 GB**.
+  - Tra cứu nhanh link Recovery ROM Xiaomi theo mã máy (`myron`, `fuxi`, `houji`, `dada`...) đa khu vực (China, Global, EEA, Taiwan, India, Indonesia, Russia), tự động lấy mã máy đang kết nối ADB/Fastboot, tự đổi mirror CDN khi lỗi, kiểm tra SHA-256 và chuyển tiếp 1 chạm sang **Flash .img & Reboot** hoặc **Vendor Boot No-AVB**.
 
 - **Flash .img & Reboot (`Quick Flash & Reboot`):**
   - Tự động nhận diện cả **ADB** và **Fastboot / Fastbootd**.
@@ -132,7 +136,7 @@ output/
   ```
 - **Ubuntu / Debian / Linux Mint (gói `.deb`):**
   ```bash
-  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.3.2_amd64.deb
+  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.4.0_amd64.deb
   xiaomi-recovery-to-fastboot
   ```
 
@@ -150,7 +154,7 @@ output/
 <a id="english"></a>
 # English
 
-A cross-platform (**Windows 10/11 & Linux x64**) desktop workstation for converting **Xiaomi / Redmi / POCO Recovery ROMs (`.zip` containing `payload.bin`, MIUI 13–14+ / HyperOS A/B & Virtual A/B)** into ready-to-flash **Fastboot ROMs** (supporting both **Hybrid Fastboot `fastbootd`** and **MiFlash `super.img`**), complete with a Direct Flasher, ADB/Fastboot detection, Multi-Mode Quick Reboot, Quick `.img` Flasher, **ADB Xiaomi Debloater**, **Scrcpy**, and **Vendor Boot No-AVB** Studio.
+A cross-platform (**Windows 10/11 & Linux x64**) desktop workstation for converting **Xiaomi / Redmi / POCO Recovery ROMs (`.zip` containing `payload.bin`, MIUI 13–14+ / HyperOS A/B & Virtual A/B)** into ready-to-flash **Fastboot ROMs** (supporting both **Hybrid Fastboot `fastbootd`** and **MiFlash `super.img`**), complete with a **Direct Cloud Link Extractor (HTTP Range)**, Direct Flasher, ADB/Fastboot detection, Multi-Mode Quick Reboot, Quick `.img` Flasher, **ADB Xiaomi Debloater**, **Scrcpy**, and **Vendor Boot No-AVB** Studio.
 
 > [!WARNING]
 > Flashing a ROM can erase all user data or brick your device if done with the wrong package. Always back up important data first and proceed at your own risk.
@@ -163,7 +167,7 @@ A cross-platform (**Windows 10/11 & Linux x64**) desktop workstation for convert
 - **Download from [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
   - **Windows 10/11 (x64):** `XiaomiRecoveryToFastbootStudio.exe`
   - **Linux CachyOS / Arch (x64):** `XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz` *(or native `packaging/linux/PKGBUILD`)*
-  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.3.2_amd64.deb`
+  - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.4.0_amd64.deb`
 - A Xiaomi / Redmi / POCO device with an **unlocked bootloader** (for ROM / `.img` flashing).
 - A `payload.bin`-based Recovery `ROM.zip` matching your exact **device codename**.
 - A reliable data-transfer USB cable and battery level above **60%**.
@@ -218,7 +222,11 @@ output/
 7. Click **Start Direct Flash**, complete the **double confirmation** dialog, and wait until finished. **Do not unplug USB during flashing.**
 
 <a id="en-extras"></a>
-## Extra Tools (v1.2.0)
+## Extra Tools (v1.4.0)
+
+- **Cloud Extractor (`Trích xuất từ Link`):**
+  - Inspects remote `.zip` central directories and Android OTA `payload.bin` (`CrAU` v2) manifests over **HTTP Range (`206 Partial Content`)** to extract individual partitions (`boot.img`, `init_boot.img`, `vendor_boot.img`, `vbmeta.img`, etc.) without downloading multi-GB ROM archives.
+  - Built-in multi-region Xiaomi Recovery ROM lookup by codename (`myron`, `fuxi`, `houji`, `dada`, etc.) with connected device auto-fill, automatic Xiaomi CDN mirror failover, SHA-256 verification, and 1-click handoff to **Quick Flash & Reboot** or **Vendor Boot No-AVB**.
 
 - **Quick Flash & Reboot (`Flash .img & Reboot`):**
   - Detects both **ADB** and **Fastboot / Fastbootd** devices.
@@ -251,7 +259,7 @@ output/
   ```
 - **Ubuntu / Debian / Linux Mint (`.deb`):**
   ```bash
-  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.3.2_amd64.deb
+  sudo apt install ./xiaomi-recovery-to-fastboot-studio_1.4.0_amd64.deb
   xiaomi-recovery-to-fastboot
   ```
 
