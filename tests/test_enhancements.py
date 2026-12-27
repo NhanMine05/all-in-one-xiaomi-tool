@@ -516,8 +516,8 @@ def test_main_window_tab_switches_device_persistence_and_driver_banner_dismiss(
     monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
     win = MainWindow()
     try:
-        # 10 pages: Convert, Flash, Quick Flash & Reboot, ADB Debloater, Scrcpy, Vendor Boot No-AVB, K100 Tool, CMD/Terminal, Tools, Settings
-        assert win._stack.count() == 10
+        # 11 pages: Convert, Cloud Extractor, Flash, Quick Flash & Reboot, ADB Debloater, Scrcpy, Vendor Boot No-AVB, K100 Tool, CMD/Terminal, Tools, Settings
+        assert win._stack.count() == 11
         assert len(win._nav_buttons) == len(win.NAV_DEFS)
         from ui.widgets import escape_btn_text
 
@@ -556,6 +556,8 @@ def test_main_window_tab_switches_device_persistence_and_driver_banner_dismiss(
             unlocked_raw="yes",
         )
         win.device_store.set_device_info(dev)
+        win.switch_page(win.PAGE_CLOUD_EXTRACT)
+        assert win._cloud_extract_page._connected_codename() == "myron"
         win.switch_page(win.PAGE_FLASH)
         assert win._flash_page._dev_vals["product"].text() == "myron"
         assert refresh_calls == []
@@ -601,5 +603,34 @@ def test_flash_page_rom_folder_drag_and_drop_resolution(qapp: QApplication, tmp_
     assert page._plan is not None
     assert page._plan.codename == "myron"
     assert page._rom_path_input.text() == str(rom_dir)
+
+
+def test_double_confirm_flash_dialog_requires_only_checkbox(qapp: QApplication) -> None:
+    from ui.widgets import DoubleConfirmFlashDialog
+
+    dlg = DoubleConfirmFlashDialog(
+        i18n=I18nManager("vi"),
+        codename="nezha",
+        serial="abc12345",
+        rom_dir="C:/recoverytgz/nezha_eea_global_images",
+        pkg_mode_label="MiFlash super.img (bootloader)",
+        flash_mode_label="Flash Sạch (Xóa dữ liệu)",
+        step_count=20,
+        is_clean_flash=True,
+        skipped_partitions=[],
+        auto_reboot=False,
+    )
+    try:
+        assert not hasattr(dlg, "_codename_input")
+        assert dlg._proceed_btn.isEnabled() is False
+        dlg._ack_check.setChecked(True)
+        assert dlg._proceed_btn.isEnabled() is True
+        dlg._ack_check.setChecked(False)
+        assert dlg._proceed_btn.isEnabled() is False
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        qapp.processEvents()
+
 
 

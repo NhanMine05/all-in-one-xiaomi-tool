@@ -33,6 +33,7 @@ from core.driver_manager import (
 from core.i18n import I18nManager
 from core.models import APP_NAME, DeviceInfo, IS_WINDOWS, RebootTarget, ToolStatus
 from core.tool_manager import ToolManager
+from ui.cloud_extract_page import CloudExtractPage
 from ui.convert_page import ConvertPage
 from ui.debloat_page import DebloatPage
 from ui.flash_page import FlashPage
@@ -52,18 +53,20 @@ class MainWindow(QMainWindow):
     """App Shell for Xiaomi Recovery-to-Fastboot Studio."""
 
     PAGE_CONVERT = 0
-    PAGE_FLASH = 1
-    PAGE_QUICK_TOOLS = 2
-    PAGE_DEBLOAT = 3
-    PAGE_SCRCPY = 4
-    PAGE_VENDOR_BOOT = 5
-    PAGE_TOOLKIT = 6
-    PAGE_TERMINAL = 7
-    PAGE_TOOLS = 8
-    PAGE_SETTINGS = 9
+    PAGE_CLOUD_EXTRACT = 1
+    PAGE_FLASH = 2
+    PAGE_QUICK_TOOLS = 3
+    PAGE_DEBLOAT = 4
+    PAGE_SCRCPY = 5
+    PAGE_VENDOR_BOOT = 6
+    PAGE_TOOLKIT = 7
+    PAGE_TERMINAL = 8
+    PAGE_TOOLS = 9
+    PAGE_SETTINGS = 10
 
     PAGE_TITLES = (
         "convert.page_title",
+        "cloud.page_title",
         "flash.page_title",
         "quick.page_title",
         "debloat.page_title",
@@ -77,6 +80,7 @@ class MainWindow(QMainWindow):
 
     NAV_DEFS = (
         ("convert", "nav.convert"),
+        ("cloud_download", "nav.cloud_extract"),
         ("flash", "nav.flash"),
         ("power", "nav.quick_tools"),
         ("sparkles", "nav.debloat"),
@@ -279,6 +283,9 @@ class MainWindow(QMainWindow):
         self._convert_page = ConvertPage(
             self.i18n, self.config_store, self.tool_manager, device_store=self.device_store
         )
+        self._cloud_extract_page = CloudExtractPage(
+            self.i18n, device_store=self.device_store
+        )
         self._flash_page = FlashPage(
             self.i18n, self.tool_manager, device_store=self.device_store
         )
@@ -300,6 +307,7 @@ class MainWindow(QMainWindow):
         self._settings_page = SettingsPage(self.i18n, self.config_store)
 
         self._stack.addWidget(self._convert_page)
+        self._stack.addWidget(self._cloud_extract_page)
         self._stack.addWidget(self._flash_page)
         self._stack.addWidget(self._quick_tools_page)
         self._stack.addWidget(self._debloat_page)
@@ -312,6 +320,8 @@ class MainWindow(QMainWindow):
 
         # Wire cross-page signals
         self._convert_page.open_in_flash_requested.connect(self._open_converted_in_flash)
+        self._cloud_extract_page.open_in_quick_flash_requested.connect(self._open_img_in_quick_flash)
+        self._cloud_extract_page.open_in_vendor_boot_requested.connect(self._open_img_in_vendor_boot)
         self._convert_page.open_tools_requested.connect(
             lambda: self.switch_page(self.PAGE_TOOLS)
         )
@@ -438,6 +448,7 @@ class MainWindow(QMainWindow):
         self._refresh_device_pill()
         self._driver_banner.retranslate()
         self._convert_page.retranslate()
+        self._cloud_extract_page.retranslate()
         self._flash_page.retranslate()
         self._quick_tools_page.retranslate()
         self._debloat_page.retranslate()
@@ -464,6 +475,14 @@ class MainWindow(QMainWindow):
     def _open_converted_in_flash(self, output_dir: str) -> None:
         self._flash_page.load_rom_folder(output_dir)
         self.switch_page(self.PAGE_FLASH)
+
+    def _open_img_in_quick_flash(self, img_path: str) -> None:
+        self._quick_tools_page.load_image_file(img_path)
+        self.switch_page(self.PAGE_QUICK_TOOLS)
+
+    def _open_img_in_vendor_boot(self, img_path: str) -> None:
+        self._vendor_boot_page.load_image(img_path)
+        self.switch_page(self.PAGE_VENDOR_BOOT)
 
     # ================= SHARED DEVICE STATE =================
     def read_connected_device(self) -> None:
@@ -648,6 +667,7 @@ class MainWindow(QMainWindow):
         self._startup_driver_timer.stop()
         busy = (
             self._convert_page.is_busy()
+            or self._cloud_extract_page.is_busy()
             or self._flash_page.is_busy()
             or self._quick_tools_page.is_busy()
             or self._debloat_page.is_busy()
@@ -668,6 +688,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self._convert_page.cancel_active_jobs()
+            self._cloud_extract_page.cancel_active_jobs()
             self._debloat_page.cancel_active_jobs()
             self._scrcpy_page.cancel_active_jobs()
             self._toolkit_page.cancel_active_jobs()
