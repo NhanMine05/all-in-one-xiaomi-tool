@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from core.config_store import ConfigStore
 from core.models import APP_NAME, APP_VERSION, IS_WINDOWS
+from ui.icons import app_icon
 from ui.main_window import MainWindow
 from ui.styles import build_stylesheet
 from ui.theme import TOKENS as T
@@ -27,6 +28,7 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setDesktopFileName("xiaomi-recovery-to-fastboot")
+    app.setWindowIcon(app_icon())
     app.setStyle("Fusion")
 
     if IS_WINDOWS:

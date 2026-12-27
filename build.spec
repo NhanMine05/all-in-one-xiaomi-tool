@@ -15,6 +15,7 @@ datas = [
     (str(project_root / "ui" / "assets" / "minus.svg"), "ui/assets"),
     (str(project_root / "ui" / "assets" / "chevron_down.svg"), "ui/assets"),
     (str(project_root / "ui" / "assets" / "app_icon.ico"), "ui/assets"),
+    (str(project_root / "ui" / "assets" / "app_icon.svg"), "ui/assets"),
 ]
 
 # Bundle local Qualcomm / MediaTek / Google USB driver packages from ./drivers/ on Windows only

@@ -44,7 +44,7 @@ from ui.cloud_extract_page import CloudExtractPage
 from ui.convert_page import ConvertPage
 from ui.debloat_page import DebloatPage
 from ui.flash_page import FlashPage
-from ui.icons import svg_icon, svg_pixmap
+from ui.icons import app_icon, svg_icon, svg_pixmap
 from ui.overview_page import OverviewPage
 from ui.quick_tools_page import QuickToolsPage
 from ui.scrcpy_page import ScrcpyPage
@@ -579,7 +579,7 @@ class MainWindow(QMainWindow):
         self._driver_banner_dismissed: bool = False
 
         self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(svg_icon("brand", T.accent, size=24))
+        self.setWindowIcon(app_icon())
         self.resize(1360, 860)
         self.setMinimumSize(1120, 700)
 
@@ -936,7 +936,7 @@ class MainWindow(QMainWindow):
             self._settings_page.sync_theme_combo(normalized)
 
     def _apply_theme_visuals(self) -> None:
-        self.setWindowIcon(svg_icon("brand", T.accent, size=24))
+        self.setWindowIcon(app_icon())
         refresh_widget_tree_theme(self)
         self._refresh_nav_icons()
         self._refresh_theme_toggle_icon()

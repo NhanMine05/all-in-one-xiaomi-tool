@@ -7,6 +7,7 @@ button, and alert uses a crisp vector icon from this single visual family.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Dict
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
@@ -275,3 +276,34 @@ def svg_pixmap(name: str, color: str, size: int = 18, stroke_width: float = 1.85
 def svg_icon(name: str, color: str, size: int = 18, stroke_width: float = 1.85) -> QIcon:
     """Return a QIcon rendered from the unified SVG icon set."""
     return QIcon(svg_pixmap(name, color, size=size, stroke_width=stroke_width))
+
+
+_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+APP_ICON_SVG = _ASSETS_DIR / "app_icon.svg"
+APP_ICON_ICO = _ASSETS_DIR / "app_icon.ico"
+
+
+@lru_cache(maxsize=1)
+def app_icon() -> QIcon:
+    """Return the borderless product icon (transparent orange bolt, no plate).
+
+    Rendered from vector at every shell icon size so the Windows title bar,
+    taskbar and Alt-Tab switcher all get a crisp mark with no dark backing.
+    """
+    icon = QIcon()
+    if APP_ICON_SVG.exists():
+        renderer = QSvgRenderer(str(APP_ICON_SVG))
+        if renderer.isValid():
+            for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+                pixmap = QPixmap(size, size)
+                pixmap.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(pixmap)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                renderer.render(painter, QRectF(0, 0, size, size))
+                painter.end()
+                icon.addPixmap(pixmap)
+    if icon.isNull() and APP_ICON_ICO.exists():
+        icon = QIcon(str(APP_ICON_ICO))
+    if icon.isNull():
+        icon = svg_icon("flash", "#FF7A26", size=24)
+    return icon
