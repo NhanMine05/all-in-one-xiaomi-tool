@@ -275,3 +275,90 @@ def test_flash_plan_skip_abl_init_boot_and_disable_auto_reboot(tmp_path: Path) -
     assert any("flash system_b " in c for c in cmds)
     assert cmds[-1] != "reboot"
     assert not any(s.args == ["reboot"] for s in plan.steps)
+
+
+def test_external_miflash_fallback_skips_dummy_persist_and_deduplicates_metadata_userdata(
+    tmp_path: Path,
+) -> None:
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    for name in (
+        "super",
+        "metadata",
+        "userdata",
+        "dummy",
+        "persist",
+        "qtvm-dtbo",
+        "vm-persist",
+        "boot",
+        "vbmeta",
+    ):
+        (images_dir / f"{name}.img").write_bytes(b"\x00" * 16)
+
+    clean_plan = inspect_fastboot_rom_folder(
+        tmp_path, flash_mode=FlashMode.CLEAN_WIPE_DATA, auto_reboot=False
+    )
+    clean_cmds = [" ".join(s.args) for s in clean_plan.steps]
+    assert not any("dummy" in c for c in clean_cmds)
+    assert not any("flash persist " in c for c in clean_cmds)
+    assert sum("flash metadata " in c for c in clean_cmds) == 1
+    assert sum("flash userdata " in c for c in clean_cmds) == 1
+    assert any("flash qtvm-dtbo " in c for c in clean_cmds)
+    assert not any("qtvm-dtbo_ab" in c for c in clean_cmds)
+    assert any("flash vm-persist " in c for c in clean_cmds)
+    assert not any("vm-persist_ab" in c for c in clean_cmds)
+
+    keep_plan = inspect_fastboot_rom_folder(
+        tmp_path, flash_mode=FlashMode.UPDATE_KEEP_DATA, auto_reboot=False
+    )
+    keep_cmds = [" ".join(s.args) for s in keep_plan.steps]
+    assert not any("metadata" in c for c in keep_cmds)
+    assert not any("userdata" in c for c in keep_cmds)
+
+
+def test_external_official_bat_steps_parsed_verbatim_and_harmless_fetch_warning_classified(
+    tmp_path: Path,
+) -> None:
+    from core.flasher import _is_harmless_fastboot_warning
+
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    for name in ("abl.elf", "super.img", "boot.img", "metadata.img", "userdata.img"):
+        (images_dir / name).write_bytes(b"\x00" * 16)
+
+    (tmp_path / "flash_all.bat").write_text(
+        "\r\n".join(
+            [
+                'fastboot %* getvar product 2>&1 | findstr /r /c:"^product: *nezha" || exit /B 1',
+                'fastboot %* erase boot_ab || @echo "Erase boot error" && exit /B 1',
+                'fastboot %* flash abl_ab %~dp0images/abl.elf || @echo "Flash abl error" && exit 1',
+                'fastboot %* flash super %~dp0images/super.img || @echo "Flash super error" && exit 1',
+                'fastboot %* erase metadata || @echo "Erase metadata error" && exit 1',
+                'if exist "%~dp0images\\userdata.img" (fastboot %* flash userdata %~dp0images/userdata.img || exit 1) else (fastboot %* erase userdata || exit 1)',
+                'fastboot %* flash boot_ab %~dp0images/boot.img || @echo "Flash boot error" && exit 1',
+                'fastboot %* set_active a || @echo "Set active a error" && exit 1',
+                'fastboot %* reboot || exit 1',
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    plan = inspect_fastboot_rom_folder(
+        tmp_path,
+        flash_mode=FlashMode.CLEAN_WIPE_DATA,
+        skip_partitions=["abl"],
+        auto_reboot=False,
+    )
+    cmds = [" ".join(s.args) for s in plan.steps]
+    assert plan.codename == "nezha"
+    assert not any("flash abl" in c for c in cmds)
+    assert any("flash super " in c for c in cmds)
+    assert any("erase metadata" in c for c in cmds)
+    assert any("flash userdata " in c for c in cmds)
+    assert not any("erase userdata" in c for c in cmds)
+    assert cmds[-1] == "set_active a"
+
+    assert _is_harmless_fastboot_warning("Failed to fetch first 1048576 bytes of super partition") is True
+    assert _is_harmless_fastboot_warning("Warning: skip copying super image avb footer due to sparse image.") is True
+    assert _is_harmless_fastboot_warning("FAILED (remote: 'Partition is write protected')") is False
+    assert _is_harmless_fastboot_warning("FAILED (remote: '(dummy_a_a) No such partition.')") is False

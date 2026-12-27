@@ -23,7 +23,9 @@ from core.models import (
     normalize_partition_base_name,
 )
 from core.script_generator import (
+    DATA_WIPE_PARTITIONS,
     FORBIDDEN_LOCK_PATTERNS,
+    SKIP_AUTO_FLASH_PARTITIONS,
     ab_target_name,
     order_logical_partitions,
     order_physical_partitions,
@@ -93,6 +95,130 @@ def _parse_codenames_from_bat(bat_text: str) -> List[str]:
     return found
 
 
+def _is_harmless_fastboot_warning(line: str) -> bool:
+    """Return True for benign fastboot AVB/super fetch warnings that should not show as ERROR."""
+    low = line.lower()
+    return (
+        ("failed to fetch first" in low and "of super partition" in low)
+        or low.startswith("warning: skip copying")
+    )
+
+
+def _parse_single_bat_fastboot_clause(
+    clause: str,
+    script_name: str,
+    images_dir: Path,
+    wipe_data: bool,
+    skip_set: set[str],
+    skipped_by_option: List[str],
+    warnings: List[str],
+    in_fastbootd: bool,
+) -> Optional[Tuple[str, str, List[str], str, bool, bool]]:
+    """Parse one `fastboot ...` command clause from an official MiFlash .bat script."""
+    if any(f in clause.lower() for f in FORBIDDEN_LOCK_PATTERNS):
+        return None
+    m_fb = re.search(r'\bfastboot(?:\.exe)?"?\s+(?:%\*\s+)?(.+)', clause, re.IGNORECASE)
+    if not m_fb:
+        return None
+    cmd_tail = re.split(r'\s*(?:\|\||&&|\||2>&1|>>|>)\s*', m_fb.group(1), maxsplit=1)[0].strip()
+    cmd_tail = cmd_tail.rstrip(")").strip()
+    if not cmd_tail:
+        return None
+    tokens = [tok.strip('"') for tok in re.findall(r'"[^"]*"|\S+', cmd_tail)]
+    if not tokens:
+        return None
+    verb = tokens[0].lower()
+    if verb == "getvar":
+        return None
+    if verb == "reboot":
+        if len(tokens) >= 2 and tokens[1].lower() == "fastboot":
+            return ("transition", "Reboot to fastbootd", ["reboot", "fastboot"], "", False, True)
+        return None
+    if verb == "set_active" and len(tokens) >= 2:
+        slot = tokens[1].lower()
+        return ("finalize", f"Set active slot {slot.upper()}", ["set_active", slot], "", False, False)
+    if verb == "erase" and len(tokens) >= 2:
+        target = tokens[1]
+        base = normalize_partition_base_name(target)
+        if base in DATA_WIPE_PARTITIONS and not wipe_data:
+            return None
+        if base in skip_set:
+            return None
+        phase = "finalize" if base in DATA_WIPE_PARTITIONS else "bootloader"
+        return (phase, f"Erase {target}", ["erase", target], target, base in DATA_WIPE_PARTITIONS, False)
+    if verb == "flash" and len(tokens) >= 3:
+        target = tokens[1]
+        raw_img = tokens[2]
+        base = normalize_partition_base_name(target)
+        if base in ("crclist", "sparsecrclist"):
+            return None
+        if base in DATA_WIPE_PARTITIONS and not wipe_data:
+            return None
+        if base in skip_set:
+            if base not in {normalize_partition_base_name(p) for p in skipped_by_option}:
+                skipped_by_option.append(target)
+            return None
+        rel_name = re.split(r"images[\\/]+", raw_img, maxsplit=1, flags=re.IGNORECASE)[-1]
+        img_file = images_dir / rel_name
+        if not img_file.is_file():
+            warnings.append(f"Skipped missing image referenced by {script_name}: {rel_name}")
+            return None
+        if base in DATA_WIPE_PARTITIONS:
+            phase = "finalize"
+        elif in_fastbootd:
+            phase = "fastbootd"
+        else:
+            phase = "bootloader"
+        return (phase, f"Flash {target}", ["flash", target, str(img_file)], target, base in DATA_WIPE_PARTITIONS, False)
+    return None
+
+
+def _parse_official_flash_script(
+    script_path: Path,
+    images_dir: Path,
+    wipe_data: bool,
+    skip_set: set[str],
+    skipped_by_option: List[str],
+    warnings: List[str],
+) -> List[Tuple[str, str, List[str], str, bool, bool]]:
+    """Parse exact flash/erase/set_active steps from an official Xiaomi MiFlash .bat script."""
+    steps: List[Tuple[str, str, List[str], str, bool, bool]] = []
+    in_fastbootd = False
+    text = script_path.read_text(encoding="utf-8", errors="replace")
+    if_else_re = re.compile(
+        r'if\s+exist\s+"?([^"]+)"?\s*\((.+?)\)\s*else\s*\((.+?)\)',
+        re.IGNORECASE,
+    )
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("::") or line.lower().startswith("rem "):
+            continue
+        m_ie = if_else_re.search(line)
+        if m_ie:
+            cond_path, then_clause, else_clause = m_ie.group(1), m_ie.group(2), m_ie.group(3)
+            rel_cond = re.split(r"images[\\/]+", cond_path, maxsplit=1, flags=re.IGNORECASE)[-1]
+            chosen = then_clause if (images_dir / rel_cond).is_file() else else_clause
+        else:
+            chosen = line
+        step = _parse_single_bat_fastboot_clause(
+            chosen,
+            script_path.name,
+            images_dir,
+            wipe_data,
+            skip_set,
+            skipped_by_option,
+            warnings,
+            in_fastbootd,
+        )
+        if step is not None:
+            if step[5]:  # wait_for_fastbootd
+                in_fastbootd = True
+            elif step[0] == "finalize":
+                in_fastbootd = False
+            steps.append(step)
+    return steps
+
+
 def inspect_fastboot_rom_folder(
     rom_dir: Path,
     flash_mode: FlashMode = FlashMode.UPDATE_KEEP_DATA,
@@ -152,8 +278,10 @@ def inspect_fastboot_rom_folder(
             warnings.append(f"Could not parse rom_manifest.json ({exc}); scanning folder instead.")
 
     # Fallback inspection when loading any external Fastboot ROM folder
+    official_script_steps: List[Tuple[str, str, List[str], str, bool, bool]] = []
     if not physical_parts and not logical_parts:
         for script_name in (
+            "flash_all_except_storage.bat",
             "flash_all_except_data.bat",
             "flash_all.bat",
             "flash_all_except_data.sh",
@@ -178,24 +306,54 @@ def inspect_fastboot_rom_folder(
                 if allowed_codenames:
                     break
 
-        img_stems = sorted([p.stem for p in images_dir.glob("*.img")])
-        if not img_stems:
-            raise FlashPlanError(f"No .img files found in '{images_dir}'.")
+        # Prefer official MiFlash .bat steps verbatim so partition suffixes (_ab vs single-slot)
+        # and wipe order match Xiaomi's reference script exactly.
+        preferred_bats = (
+            ("flash_all.bat",)
+            if flash_mode == FlashMode.CLEAN_WIPE_DATA
+            else ("flash_all_except_storage.bat", "flash_all_except_data.bat", "flash_all.bat")
+        )
+        skip_set_preview = {
+            normalize_partition_base_name(p) for p in (skip_partitions or []) if p and p.strip()
+        }
+        tmp_skipped: List[str] = []
+        for bat_name in preferred_bats:
+            bat_candidate = rom_dir / bat_name
+            if not bat_candidate.is_file():
+                continue
+            cand_steps = _parse_official_flash_script(
+                bat_candidate,
+                images_dir,
+                wipe_data=(flash_mode == FlashMode.CLEAN_WIPE_DATA),
+                skip_set=skip_set_preview,
+                skipped_by_option=tmp_skipped,
+                warnings=warnings,
+            )
+            if any(s[2] and s[2][0] == "flash" for s in cand_steps):
+                official_script_steps = cand_steps
+                has_fastbootd = any(s[5] for s in cand_steps)
+                mode = ConversionMode.HYBRID_FASTBOOTD if has_fastbootd else ConversionMode.MIFLASH_SUPER
+                break
 
-        if "super" in img_stems:
-            mode = ConversionMode.MIFLASH_SUPER
-            physical_parts = order_physical_partitions(
-                [s for s in img_stems if s != "super" and s not in DEFAULT_LOGICAL_PARTITIONS]
-            )
-            logical_parts = []
-        else:
-            mode = ConversionMode.HYBRID_FASTBOOTD
-            logical_parts = order_logical_partitions(
-                [s for s in img_stems if s in DEFAULT_LOGICAL_PARTITIONS]
-            )
-            physical_parts = order_physical_partitions(
-                [s for s in img_stems if s not in DEFAULT_LOGICAL_PARTITIONS]
-            )
+        if not official_script_steps:
+            img_stems = sorted([p.stem for p in images_dir.glob("*.img")])
+            if not img_stems:
+                raise FlashPlanError(f"No .img files found in '{images_dir}'.")
+
+            if "super" in img_stems:
+                mode = ConversionMode.MIFLASH_SUPER
+                physical_parts = order_physical_partitions(
+                    [s for s in img_stems if s != "super" and s not in DEFAULT_LOGICAL_PARTITIONS]
+                )
+                logical_parts = []
+            else:
+                mode = ConversionMode.HYBRID_FASTBOOTD
+                logical_parts = order_logical_partitions(
+                    [s for s in img_stems if s in DEFAULT_LOGICAL_PARTITIONS]
+                )
+                physical_parts = order_physical_partitions(
+                    [s for s in img_stems if s not in DEFAULT_LOGICAL_PARTITIONS]
+                )
 
     steps: List[FlashStep] = []
     idx = 0
@@ -233,18 +391,60 @@ def inspect_fastboot_rom_folder(
             )
         )
 
+    if official_script_steps:
+        skipped_by_option = tmp_skipped
+        for phase, label, args, part_name, is_destr, wait_fb in official_script_steps:
+            _add_step(
+                phase,
+                label,
+                args,
+                partition_name=part_name,
+                is_destructive=is_destr,
+                wait_for_fastbootd=wait_fb,
+            )
+        if auto_reboot:
+            _add_step("finalize", "Reboot system", ["reboot"])
+        return FlashPlan(
+            rom_dir=rom_dir,
+            codename=codename,
+            allowed_codenames=allowed_codenames,
+            conversion_mode=mode,
+            flash_mode=flash_mode,
+            steps=steps,
+            fastboot_exe=fastboot_exe,
+            warnings=warnings,
+            skipped_by_option=skipped_by_option,
+            auto_reboot=auto_reboot,
+        )
+
     # Split physical partitions to match official Xiaomi .bat order (firmware -> super/logical -> wipe -> late boot/vbmeta)
     early_phys, late_phys = split_physical_partitions(physical_parts)
     filtered_early = []
     for part in early_phys:
-        if _base_part_name(part) in skip_set:
+        base = _base_part_name(part)
+        if base in DATA_WIPE_PARTITIONS:
+            continue
+        if base in SKIP_AUTO_FLASH_PARTITIONS:
+            warnings.append(
+                f"Skipped '{part}' automatically (placeholder or write-protected in standard Fastboot)."
+            )
+            continue
+        if base in skip_set:
             skipped_by_option.append(part)
             continue
         if (images_dir / f"{part}.img").is_file():
             filtered_early.append(part)
     filtered_late = []
     for part in late_phys:
-        if _base_part_name(part) in skip_set:
+        base = _base_part_name(part)
+        if base in DATA_WIPE_PARTITIONS:
+            continue
+        if base in SKIP_AUTO_FLASH_PARTITIONS:
+            warnings.append(
+                f"Skipped '{part}' automatically (placeholder or write-protected in standard Fastboot)."
+            )
+            continue
+        if base in skip_set:
             skipped_by_option.append(part)
             continue
         if (images_dir / f"{part}.img").is_file():
@@ -583,7 +783,9 @@ class DirectFlashController(QObject):
             if len(self._current_step_lines) > 25:
                 self._current_step_lines = self._current_step_lines[-25:]
             low = clean.lower()
-            if "failed" in low or "error" in low:
+            if _is_harmless_fastboot_warning(clean):
+                self.log_message.emit("INFO", clean)
+            elif "failed" in low or "error" in low:
                 self.log_message.emit("ERROR", clean)
             elif "okay" in low or "finished." in low:
                 self.log_message.emit("OK", clean)
@@ -911,7 +1113,9 @@ class QuickImageFlashController(QObject):
     def _emit_lines(self, lines: List[str]) -> None:
         for clean in lines:
             low = clean.lower()
-            if "failed" in low or "error" in low:
+            if _is_harmless_fastboot_warning(clean):
+                self.log_message.emit("INFO", clean)
+            elif "failed" in low or "error" in low:
                 self.log_message.emit("ERROR", clean)
             elif "okay" in low or "finished." in low:
                 self.log_message.emit("OK", clean)

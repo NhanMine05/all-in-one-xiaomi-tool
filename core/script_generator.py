@@ -36,6 +36,11 @@ NON_AB_PARTITIONS: frozenset[str] = frozenset(
         "metadata",
         "userdata",
         "persist",
+        "persistbak",
+        "dummy",
+        "vm-persist",
+        "qtvm-dtbo",
+        "qtvm_dtbo",
         "cust",
         "frp",
         "devinfo",
@@ -51,6 +56,12 @@ NON_AB_PARTITIONS: frozenset[str] = frozenset(
         "logo",
     }
 )
+
+# Data-wipe partitions handled exclusively by wipe_data / CLEAN_WIPE_DATA blocks (never in generic physical loops).
+DATA_WIPE_PARTITIONS: frozenset[str] = frozenset({"metadata", "userdata"})
+
+# Placeholder / hardware write-protected partitions skipped during auto-generated / fallback flash plans.
+SKIP_AUTO_FLASH_PARTITIONS: frozenset[str] = frozenset({"dummy", "persist"})
 
 
 def ab_target_name(partition_name: str) -> str:
@@ -119,6 +130,7 @@ LATE_PHYSICAL_ORDER = (
     "vbmeta_system",
     "vbmeta_vendor",
     "vm-bootsys",
+    "qtvm-dtbo",
     "qtvm_dtbo",
     "recovery",
     "pvmfw",
@@ -288,8 +300,11 @@ def generate_flash_script(
 
     def _emit_official_physical(part_list: Sequence[str]) -> None:
         for part in part_list:
+            low = part.strip().lower()
+            if low in DATA_WIPE_PARTITIONS or low in SKIP_AUTO_FLASH_PARTITIONS:
+                continue
             target = ab_target_name(part)
-            if part.lower() == "imagefv":
+            if low == "imagefv":
                 lines.append('fastboot %* erase imagefv_ab || @echo "Erase imagefv error" && exit /B 1')
             lines.append(
                 f'fastboot %* flash {target} %~dp0images/{part}.img || @echo "Flash {part} error" && exit 1'
@@ -452,8 +467,11 @@ def generate_linux_flash_script(
         if any(p.lower() == "boot" for p in ordered_physical):
             lines.append('run_step "erase boot_ab" "$FASTBOOT" erase boot_ab')
         for part in ordered_physical:
+            low = part.strip().lower()
+            if low in DATA_WIPE_PARTITIONS or low in SKIP_AUTO_FLASH_PARTITIONS:
+                continue
             target = ab_target_name(part)
-            if part.lower() == "imagefv":
+            if low == "imagefv":
                 lines.append('run_step "erase imagefv_ab" "$FASTBOOT" erase imagefv_ab')
             lines.append(f'echo "      Flashing {target}..."')
             lines.append(
@@ -479,8 +497,11 @@ def generate_linux_flash_script(
         if any(p.lower() == "boot" for p in ordered_physical):
             lines.append('run_step "erase boot_ab" "$FASTBOOT" erase boot_ab')
         for part in ordered_physical:
+            low = part.strip().lower()
+            if low in DATA_WIPE_PARTITIONS or low in SKIP_AUTO_FLASH_PARTITIONS:
+                continue
             target = ab_target_name(part)
-            if part.lower() == "imagefv":
+            if low == "imagefv":
                 lines.append('run_step "erase imagefv_ab" "$FASTBOOT" erase imagefv_ab')
             lines.append(f'echo "      Flashing {target}..."')
             lines.append(

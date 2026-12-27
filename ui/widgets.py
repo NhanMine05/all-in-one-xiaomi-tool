@@ -716,21 +716,10 @@ class DoubleConfirmFlashDialog(QDialog):
         sum_lay.addWidget(summary_lbl)
         layout.addWidget(summary_frame)
 
-        # Confirmation step 1: Explicit acknowledgment checkbox (word-wrapped cleanly)
+        # Confirmation checkbox (word-wrapped cleanly) — no manual model/codename typing required
         self._ack_check = WrappedCheckBox(i18n.t("flash.confirm_check_understand"))
         self._ack_check.toggled.connect(self._update_confirm_state)
         layout.addWidget(self._ack_check)
-
-        # Confirmation step 2: Exact codename verification input
-        type_lbl = QLabel(i18n.t("flash.confirm_type_codename", codename=self._codename))
-        type_lbl.setWordWrap(True)
-        type_lbl.setStyleSheet(f"color: {T.text_secondary}; font-size: 12px; font-weight: 600;")
-        self._codename_input = QLineEdit()
-        self._codename_input.setProperty("mono", True)
-        self._codename_input.setPlaceholderText(self._codename)
-        self._codename_input.textChanged.connect(self._update_confirm_state)
-        layout.addWidget(type_lbl)
-        layout.addWidget(self._codename_input)
 
         # Action row
         btn_row = QHBoxLayout()
@@ -750,16 +739,10 @@ class DoubleConfirmFlashDialog(QDialog):
         btn_row.addWidget(self._proceed_btn)
         layout.addLayout(btn_row)
 
-        self._codename_input.setFocus()
+        self._ack_check.setFocus()
 
     def _update_confirm_state(self) -> None:
-        checked = self._ack_check.isChecked()
-        typed_ok = (
-            self._codename_input.text().strip().lower() == self._codename.lower()
-            if self._codename
-            else True
-        )
-        self._proceed_btn.setEnabled(checked and typed_ok)
+        self._proceed_btn.setEnabled(self._ack_check.isChecked())
 
 
 class FlashStepErrorDialog(QDialog):

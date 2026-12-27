@@ -192,3 +192,39 @@ def test_elf_and_pe_executable_validators(tmp_path: Path) -> None:
     bad_bin.write_bytes(b"<html>404</html>")
     assert is_valid_elf_executable(bad_bin) is False
     assert is_valid_pe_executable(bad_bin) is False
+
+
+def test_ab_target_name_and_miflash_script_skip_dummy_persist_and_duplicate_data() -> None:
+    from core.script_generator import ab_target_name
+
+    for single in ("dummy", "persist", "vm-persist", "qtvm-dtbo", "qtvm_dtbo", "metadata", "userdata"):
+        assert ab_target_name(single) == single
+    assert ab_target_name("boot") == "boot_ab"
+
+    script = generate_flash_script(
+        codename="nezha",
+        allowed_codenames=["nezha"],
+        mode=ConversionMode.MIFLASH_SUPER,
+        physical_partitions=["dummy", "persist", "metadata", "userdata", "qtvm-dtbo", "vm-persist", "boot"],
+        logical_partitions=["system"],
+        wipe_data=True,
+    )
+    assert "dummy" not in script
+    assert "flash persist" not in script
+    assert "flash qtvm-dtbo " in script
+    assert "qtvm-dtbo_ab" not in script
+    assert "flash vm-persist " in script
+    assert "vm-persist_ab" not in script
+    assert script.count("flash metadata ") == 1
+    assert script.count("flash userdata ") == 1
+
+    keep_script = generate_flash_script(
+        codename="nezha",
+        allowed_codenames=["nezha"],
+        mode=ConversionMode.MIFLASH_SUPER,
+        physical_partitions=["metadata", "userdata", "boot"],
+        logical_partitions=["system"],
+        wipe_data=False,
+    )
+    assert "metadata" not in keep_script
+    assert "userdata" not in keep_script
