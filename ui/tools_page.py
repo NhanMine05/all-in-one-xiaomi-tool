@@ -1,4 +1,4 @@
-"""Tools & Binaries manager page for ./bin/ detection, overrides, and 1-click auto-download."""
+"""Trang Quản lý Công cụ & Driver USB: quét ./bin/, ghi đè đường dẫn tùy chỉnh và tải 1 chạm."""
 
 from __future__ import annotations
 
@@ -30,12 +30,30 @@ from core.tool_manager import (
     ToolDownloadWorker,
     ToolManager,
 )
-from ui.theme import TOKENS as T, apply_card_shadow
-from ui.widgets import LogConsole, StatusPill, escape_btn_text, set_themed_icon, set_themed_pixmap
+from ui.theme import apply_card_shadow
+from ui.widgets import (
+    LogConsole,
+    StatusPill,
+    escape_btn_text,
+    set_themed_icon,
+    set_themed_pixmap,
+)
+
+OPTIONAL_TOOL_KEYS = ("lpmake", "scrcpy")
+TOOL_OVERRIDE_SETTING_ATTRS = {
+    "payload_dumper": "payload_dumper_override",
+    "platform_tools": "platform_tools_override",
+    "lpmake": "lpmake_override",
+    "scrcpy": "scrcpy_override",
+}
+TOOL_REQUIREMENT_LOCALE_KEYS = {
+    "lpmake": "tools.required_super",
+    "scrcpy": "tools.required_scrcpy",
+}
 
 
 class ToolsPage(QWidget):
-    """Detects external CLI tools in ./bin/, manages USB drivers, overrides, and 1-click downloads."""
+    """Phát hiện bộ công cụ CLI trong ./bin/, quản lý Driver USB, ghi đè đường dẫn và tải tự động."""
 
     tools_updated = Signal(dict)  # Dict[str, ToolStatus]
     check_drivers_requested = Signal()
@@ -65,13 +83,54 @@ class ToolsPage(QWidget):
         self.refresh_statuses()
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(12)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(16, 14, 16, 14)
+        root_layout.setSpacing(12)
 
-        # Toolbar Row
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
+        root_layout.addLayout(self._build_toolbar())
+
+        main_splitter = QSplitter(Qt.Orientation.Vertical)
+        main_splitter.setChildrenCollapsible(False)
+
+        cards_scroll = QScrollArea()
+        cards_scroll.setWidgetResizable(True)
+        cards_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        cards_container = QWidget()
+        cards_layout = QVBoxLayout(cards_container)
+        cards_layout.setContentsMargins(0, 0, 4, 0)
+        cards_layout.setSpacing(10)
+
+        platform_tools_title = (
+            "Android Platform-Tools (fastboot.exe + DLLs)"
+            if IS_WINDOWS
+            else "Android Platform-Tools (fastboot + adb)"
+        )
+        tool_specs = (
+            ("payload_dumper", PAYLOAD_DUMPER_BIN),
+            ("platform_tools", platform_tools_title),
+            ("lpmake", LPMAKE_BIN),
+            ("scrcpy", f"Scrcpy ({SCRCPY_BIN} + scrcpy-server)"),
+        )
+        for tool_key, display_title in tool_specs:
+            cards_layout.addWidget(self._build_tool_card(tool_key, display_title))
+
+        drivers_panel = self._build_drivers_panel()
+        cards_layout.addWidget(drivers_panel)
+        if not IS_WINDOWS:
+            drivers_panel.setVisible(False)
+        cards_layout.addStretch(1)
+        cards_scroll.setWidget(cards_container)
+
+        self._log_console = LogConsole(self.i18n, "tools.log_section")
+        main_splitter.addWidget(cards_scroll)
+        main_splitter.addWidget(self._log_console)
+        main_splitter.setStretchFactor(0, 68)
+        main_splitter.setStretchFactor(1, 32)
+        root_layout.addWidget(main_splitter, 1)
+
+    def _build_toolbar(self) -> QHBoxLayout:
+        toolbar_layout = QHBoxLayout()
+        toolbar_layout.setSpacing(8)
 
         self._rescan_btn = QPushButton()
         self._rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -97,170 +156,153 @@ class ToolsPage(QWidget):
         self._cancel_dl_btn.setVisible(False)
         self._cancel_dl_btn.clicked.connect(self._cancel_downloads)
 
-        toolbar.addWidget(self._download_all_btn)
-        toolbar.addWidget(self._rescan_btn)
-        toolbar.addWidget(self._import_sys_btn)
-        toolbar.addStretch(1)
-        toolbar.addWidget(self._cancel_dl_btn)
-        root.addLayout(toolbar)
+        toolbar_layout.addWidget(self._download_all_btn)
+        toolbar_layout.addWidget(self._rescan_btn)
+        toolbar_layout.addWidget(self._import_sys_btn)
+        toolbar_layout.addStretch(1)
+        toolbar_layout.addWidget(self._cancel_dl_btn)
+        return toolbar_layout
 
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.setChildrenCollapsible(False)
+    def _build_tool_card(self, tool_key: str, display_title: str) -> QFrame:
+        """Dựng thẻ thông tin cho một công cụ CLI (trạng thái, tải, chọn đường dẫn, thanh tiến độ)."""
+        panel = QFrame()
+        panel.setProperty("panel", True)
+        apply_card_shadow(panel, blur=16, y_offset=4)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(16, 14, 16, 14)
+        panel_layout.setSpacing(8)
 
-        cards_scroll = QScrollArea()
-        cards_scroll.setWidgetResizable(True)
-        cards_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        cards_container = QWidget()
-        cards_lay = QVBoxLayout(cards_container)
-        cards_lay.setContentsMargins(0, 0, 4, 0)
-        cards_lay.setSpacing(10)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
 
-        # Tool Panels (flat single-level panels, zero nested cards)
-        tool_titles = (
-            ("payload_dumper", PAYLOAD_DUMPER_BIN),
-            (
-                "platform_tools",
-                "Android Platform-Tools (fastboot.exe + DLLs)"
-                if IS_WINDOWS
-                else "Android Platform-Tools (fastboot + adb)",
-            ),
-            ("lpmake", LPMAKE_BIN),
-            ("scrcpy", f"Scrcpy ({SCRCPY_BIN} + scrcpy-server)"),
+        icon_label = QLabel()
+        icon_label.setFixedSize(36, 36)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_label.setProperty("iconBadge", "accent")
+        set_themed_pixmap(icon_label, "tools", "accent", size=17)
+
+        info_column = QVBoxLayout()
+        info_column.setSpacing(2)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
+        name_label = QLabel(display_title)
+        name_label.setProperty("role", "sectionTitle")
+        status_pill = StatusPill("", "neutral", "info")
+        custom_pill = StatusPill("", "info")
+        custom_pill.setVisible(False)
+        name_row.addWidget(name_label)
+        name_row.addWidget(status_pill)
+        name_row.addWidget(custom_pill)
+        name_row.addStretch(1)
+
+        requirement_label = QLabel()
+        requirement_label.setProperty("role", "muted")
+        path_label = QLabel()
+        path_label.setProperty("role", "monoMuted")
+        path_label.setWordWrap(True)
+        path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        info_column.addLayout(name_row)
+        info_column.addWidget(requirement_label)
+        info_column.addWidget(path_label)
+
+        download_btn = QPushButton()
+        download_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(download_btn, "download", "text_primary", size=14)
+        download_btn.clicked.connect(
+            lambda _checked=False, key=tool_key: self._start_download([key])
         )
-        for key, title in tool_titles:
-            panel = QFrame()
-            panel.setProperty("panel", True)
-            apply_card_shadow(panel, blur=16, y_offset=4)
-            p_lay = QVBoxLayout(panel)
-            p_lay.setContentsMargins(16, 14, 16, 14)
-            p_lay.setSpacing(8)
 
-            top_row = QHBoxLayout()
-            top_row.setSpacing(10)
+        browse_btn = QPushButton()
+        browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(browse_btn, "folder", "text_primary", size=14)
+        browse_btn.clicked.connect(
+            lambda _checked=False, key=tool_key: self._browse_override(key)
+        )
 
-            ic_lbl = QLabel()
-            ic_lbl.setFixedSize(36, 36)
-            ic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            ic_lbl.setProperty("iconBadge", "accent")
-            set_themed_pixmap(ic_lbl, "tools", "accent", size=17)
+        reset_btn = QPushButton()
+        reset_btn.setProperty("variant", "subtle")
+        reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reset_btn.setVisible(False)
+        reset_btn.clicked.connect(
+            lambda _checked=False, key=tool_key: self._reset_override(key)
+        )
 
-            info_col = QVBoxLayout()
-            info_col.setSpacing(2)
-            name_row = QHBoxLayout()
-            name_row.setSpacing(8)
-            name_lbl = QLabel(title)
-            name_lbl.setProperty("role", "sectionTitle")
-            status_pill = StatusPill("", "neutral", "info")
-            custom_pill = StatusPill("", "info")
-            custom_pill.setVisible(False)
-            name_row.addWidget(name_lbl)
-            name_row.addWidget(status_pill)
-            name_row.addWidget(custom_pill)
-            name_row.addStretch(1)
+        top_row.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignTop)
+        top_row.addLayout(info_column, 1)
+        top_row.addWidget(download_btn)
+        top_row.addWidget(browse_btn)
+        top_row.addWidget(reset_btn)
+        panel_layout.addLayout(top_row)
 
-            req_lbl = QLabel()
-            req_lbl.setProperty("role", "muted")
-            path_lbl = QLabel()
-            path_lbl.setProperty("role", "monoMuted")
-            path_lbl.setWordWrap(True)
-            path_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        progress_bar = QProgressBar()
+        progress_bar.setRange(0, 100)
+        progress_bar.setVisible(False)
+        progress_label = QLabel()
+        progress_label.setProperty("role", "monoMuted")
+        progress_label.setVisible(False)
+        panel_layout.addWidget(progress_bar)
+        panel_layout.addWidget(progress_label)
 
-            info_col.addLayout(name_row)
-            info_col.addWidget(req_lbl)
-            info_col.addWidget(path_lbl)
+        url_row_widgets = None
+        if tool_key == "lpmake":
+            url_row = QHBoxLayout()
+            url_row.setSpacing(8)
+            url_label = QLabel()
+            url_label.setProperty("role", "metaKey")
+            url_edit = QLineEdit(self.config_store.settings.lpmake_download_url)
+            url_edit.setProperty("mono", True)
+            url_save_btn = QPushButton()
+            url_save_btn.setProperty("variant", "subtle")
+            url_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            url_save_btn.clicked.connect(self._save_lpmake_url)
+            url_row.addWidget(url_label)
+            url_row.addWidget(url_edit, 1)
+            url_row.addWidget(url_save_btn)
+            panel_layout.addLayout(url_row)
+            url_row_widgets = (url_label, url_edit, url_save_btn)
 
-            dl_btn = QPushButton()
-            dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            set_themed_icon(dl_btn, "download", "text_primary", size=14)
-            dl_btn.clicked.connect(lambda _=False, k=key: self._start_download([k]))
+        self._rows[tool_key] = {
+            "status_pill": status_pill,
+            "custom_pill": custom_pill,
+            "req_lbl": requirement_label,
+            "path_lbl": path_label,
+            "dl_btn": download_btn,
+            "browse_btn": browse_btn,
+            "reset_btn": reset_btn,
+            "prog_bar": progress_bar,
+            "prog_lbl": progress_label,
+            "url_widgets": url_row_widgets,
+        }
+        return panel
 
-            browse_btn = QPushButton()
-            browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            set_themed_icon(browse_btn, "folder", "text_primary", size=14)
-            browse_btn.clicked.connect(lambda _=False, k=key: self._browse_override(k))
+    def _build_drivers_panel(self) -> QFrame:
+        """Dựng thẻ kiểm tra và cài đặt Driver USB Qualcomm / MediaTek / Google trên Windows."""
+        drivers_panel = QFrame()
+        drivers_panel.setProperty("panel", True)
+        apply_card_shadow(drivers_panel, blur=16, y_offset=4)
+        panel_layout = QVBoxLayout(drivers_panel)
+        panel_layout.setContentsMargins(16, 14, 16, 14)
+        panel_layout.setSpacing(8)
 
-            reset_btn = QPushButton()
-            reset_btn.setProperty("variant", "subtle")
-            reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            reset_btn.setVisible(False)
-            reset_btn.clicked.connect(lambda _=False, k=key: self._reset_override(k))
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
 
-            top_row.addWidget(ic_lbl, 0, Qt.AlignmentFlag.AlignTop)
-            top_row.addLayout(info_col, 1)
-            top_row.addWidget(dl_btn)
-            top_row.addWidget(browse_btn)
-            top_row.addWidget(reset_btn)
-            p_lay.addLayout(top_row)
+        icon_label = QLabel()
+        icon_label.setFixedSize(36, 36)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_label.setProperty("iconBadge", "accent")
+        set_themed_pixmap(icon_label, "usb", "accent", size=17)
 
-            # Inline progress bar (shown only during active download for this tool)
-            prog_bar = QProgressBar()
-            prog_bar.setRange(0, 100)
-            prog_bar.setVisible(False)
-            prog_lbl = QLabel()
-            prog_lbl.setProperty("role", "monoMuted")
-            prog_lbl.setVisible(False)
-            p_lay.addWidget(prog_bar)
-            p_lay.addWidget(prog_lbl)
-
-            # Configurable lpmake release URL row
-            url_row_widgets = None
-            if key == "lpmake":
-                url_row = QHBoxLayout()
-                url_row.setSpacing(8)
-                url_lbl = QLabel()
-                url_lbl.setProperty("role", "metaKey")
-                url_edit = QLineEdit(self.config_store.settings.lpmake_download_url)
-                url_edit.setProperty("mono", True)
-                url_save_btn = QPushButton()
-                url_save_btn.setProperty("variant", "subtle")
-                url_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                url_save_btn.clicked.connect(self._save_lpmake_url)
-                url_row.addWidget(url_lbl)
-                url_row.addWidget(url_edit, 1)
-                url_row.addWidget(url_save_btn)
-                p_lay.addLayout(url_row)
-                url_row_widgets = (url_lbl, url_edit, url_save_btn)
-
-            cards_lay.addWidget(panel)
-            self._rows[key] = {
-                "status_pill": status_pill,
-                "custom_pill": custom_pill,
-                "req_lbl": req_lbl,
-                "path_lbl": path_lbl,
-                "dl_btn": dl_btn,
-                "browse_btn": browse_btn,
-                "reset_btn": reset_btn,
-                "prog_bar": prog_bar,
-                "prog_lbl": prog_lbl,
-                "url_widgets": url_row_widgets,
-            }
-
-        # Qualcomm & MediaTek USB Drivers Panel
-        drv_panel = QFrame()
-        drv_panel.setProperty("panel", True)
-        apply_card_shadow(drv_panel, blur=16, y_offset=4)
-        drv_lay = QVBoxLayout(drv_panel)
-        drv_lay.setContentsMargins(16, 14, 16, 14)
-        drv_lay.setSpacing(8)
-
-        drv_top = QHBoxLayout()
-        drv_top.setSpacing(10)
-
-        drv_ic = QLabel()
-        drv_ic.setFixedSize(36, 36)
-        drv_ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        drv_ic.setProperty("iconBadge", "accent")
-        set_themed_pixmap(drv_ic, "usb", "accent", size=17)
-
-        drv_info_col = QVBoxLayout()
-        drv_info_col.setSpacing(3)
+        info_column = QVBoxLayout()
+        info_column.setSpacing(3)
         self._drv_title_lbl = QLabel()
         self._drv_title_lbl.setProperty("role", "sectionTitle")
         self._drv_desc_lbl = QLabel()
         self._drv_desc_lbl.setProperty("role", "muted")
         self._drv_desc_lbl.setWordWrap(True)
-        drv_info_col.addWidget(self._drv_title_lbl)
-        drv_info_col.addWidget(self._drv_desc_lbl)
+        info_column.addWidget(self._drv_title_lbl)
+        info_column.addWidget(self._drv_desc_lbl)
 
         self._drv_check_btn = QPushButton()
         self._drv_check_btn.setProperty("variant", "subtle")
@@ -279,72 +321,57 @@ class ToolsPage(QWidget):
         set_themed_icon(self._drv_update_btn, "external_link", "text_primary", size=13)
         self._drv_update_btn.clicked.connect(self.open_driver_url_requested.emit)
 
-        drv_top.addWidget(drv_ic, 0, Qt.AlignmentFlag.AlignTop)
-        drv_top.addLayout(drv_info_col, 1)
-        drv_top.addWidget(self._drv_check_btn)
-        drv_top.addWidget(self._drv_install_btn)
-        drv_top.addWidget(self._drv_update_btn)
-        drv_lay.addLayout(drv_top)
+        top_row.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignTop)
+        top_row.addLayout(info_column, 1)
+        top_row.addWidget(self._drv_check_btn)
+        top_row.addWidget(self._drv_install_btn)
+        top_row.addWidget(self._drv_update_btn)
+        panel_layout.addLayout(top_row)
 
-        drv_pills_row = QHBoxLayout()
-        drv_pills_row.setSpacing(8)
+        pills_row = QHBoxLayout()
+        pills_row.setSpacing(8)
         self._qcom_pill = StatusPill("", "neutral", "info")
         self._mtk_pill = StatusPill("", "neutral", "info")
         self._google_pill = StatusPill("", "neutral", "info")
-        drv_pills_row.addWidget(self._qcom_pill)
-        drv_pills_row.addWidget(self._mtk_pill)
-        drv_pills_row.addWidget(self._google_pill)
-        drv_pills_row.addStretch(1)
-        drv_lay.addLayout(drv_pills_row)
+        pills_row.addWidget(self._qcom_pill)
+        pills_row.addWidget(self._mtk_pill)
+        pills_row.addWidget(self._google_pill)
+        pills_row.addStretch(1)
+        panel_layout.addLayout(pills_row)
 
         self._drv_local_lbl = QLabel()
         self._drv_local_lbl.setProperty("role", "monoMuted")
         self._drv_local_lbl.setWordWrap(True)
-        drv_lay.addWidget(self._drv_local_lbl)
-
-        cards_lay.addWidget(drv_panel)
-        if not IS_WINDOWS:
-            drv_panel.setVisible(False)
-        cards_lay.addStretch(1)
-        cards_scroll.setWidget(cards_container)
-
-        self._log_console = LogConsole(self.i18n, "tools.log_section")
-        splitter.addWidget(cards_scroll)
-        splitter.addWidget(self._log_console)
-        splitter.setStretchFactor(0, 68)
-        splitter.setStretchFactor(1, 32)
-        root.addWidget(splitter, 1)
+        panel_layout.addWidget(self._drv_local_lbl)
+        return drivers_panel
 
     def retranslate(self) -> None:
-        t = self.i18n.t
+        translate = self.i18n.t
         self._log_console.retranslate()
-        self._rescan_btn.setText(t("tools.toolbar_rescan"))
-        self._download_all_btn.setText(t("tools.toolbar_download_all"))
-        self._import_sys_btn.setText(t("tools.toolbar_import_system"))
-        self._cancel_dl_btn.setText(t("common.cancel"))
+        self._rescan_btn.setText(translate("tools.toolbar_rescan"))
+        self._download_all_btn.setText(translate("tools.toolbar_download_all"))
+        self._import_sys_btn.setText(translate("tools.toolbar_import_system"))
+        self._cancel_dl_btn.setText(translate("common.cancel"))
 
-        for key, widgets in self._rows.items():
-            widgets["dl_btn"].setText(t("tools.download_btn"))
-            widgets["browse_btn"].setText(t("tools.override_btn"))
-            widgets["reset_btn"].setText(t("tools.reset_override"))
-            widgets["custom_pill"].set_state(t("tools.custom_badge"), "info")
-            if key == "lpmake":
-                req_key = "tools.required_super"
-            elif key == "scrcpy":
-                req_key = "tools.required_scrcpy"
-            else:
-                req_key = "tools.required_core"
-            widgets["req_lbl"].setText(t(req_key))
+        for tool_key, widgets in self._rows.items():
+            widgets["dl_btn"].setText(translate("tools.download_btn"))
+            widgets["browse_btn"].setText(translate("tools.override_btn"))
+            widgets["reset_btn"].setText(translate("tools.reset_override"))
+            widgets["custom_pill"].set_state(translate("tools.custom_badge"), "info")
+            requirement_key = TOOL_REQUIREMENT_LOCALE_KEYS.get(
+                tool_key, "tools.required_core"
+            )
+            widgets["req_lbl"].setText(translate(requirement_key))
             if widgets["url_widgets"]:
-                url_lbl, _, url_save_btn = widgets["url_widgets"]
-                url_lbl.setText(t("tools.lpmake_url_label"))
-                url_save_btn.setText(t("tools.lpmake_url_save"))
+                url_label, _, url_save_btn = widgets["url_widgets"]
+                url_label.setText(translate("tools.lpmake_url_label"))
+                url_save_btn.setText(translate("tools.lpmake_url_save"))
 
-        self._drv_title_lbl.setText(t("drivers.section_title"))
-        self._drv_desc_lbl.setText(t("drivers.section_desc"))
-        self._drv_check_btn.setText(t("drivers.check_btn"))
-        self._drv_install_btn.setText(escape_btn_text(t("drivers.install_btn")))
-        self._drv_update_btn.setText(escape_btn_text(t("drivers.update_btn")))
+        self._drv_title_lbl.setText(translate("drivers.section_title"))
+        self._drv_desc_lbl.setText(translate("drivers.section_desc"))
+        self._drv_check_btn.setText(translate("drivers.check_btn"))
+        self._drv_install_btn.setText(escape_btn_text(translate("drivers.install_btn")))
+        self._drv_update_btn.setText(escape_btn_text(translate("drivers.update_btn")))
 
         self._render_statuses()
         self._render_driver_status()
@@ -361,51 +388,68 @@ class ToolsPage(QWidget):
         self._drv_check_btn.setEnabled(not busy)
         self._drv_install_btn.setEnabled(not busy)
 
+    def _set_driver_pill(
+        self,
+        pill: StatusPill,
+        label_key: str,
+        installed: bool,
+        installed_tone: str = "success",
+        missing_tone: str = "warning",
+        missing_icon: str = "alert_triangle",
+    ) -> None:
+        translate = self.i18n.t
+        if installed:
+            pill.set_state(
+                f"{translate(label_key)}: {translate('drivers.installed')}",
+                installed_tone,
+                "check_circle",
+            )
+        else:
+            pill.set_state(
+                f"{translate(label_key)}: {translate('drivers.not_installed')}",
+                missing_tone,
+                missing_icon,
+            )
+
     def _render_driver_status(self) -> None:
-        t = self.i18n.t
-        st = self._driver_status
-        if st is None:
-            checking = t("drivers.checking")
-            self._qcom_pill.set_state(f"{t('drivers.qcom_label')}: {checking}", "neutral", "refresh")
-            self._mtk_pill.set_state(f"{t('drivers.mtk_label')}: {checking}", "neutral", "refresh")
-            self._google_pill.set_state(f"{t('drivers.google_label')}: {checking}", "neutral", "refresh")
+        translate = self.i18n.t
+        status = self._driver_status
+        if status is None:
+            checking_text = translate("drivers.checking")
+            self._qcom_pill.set_state(
+                f"{translate('drivers.qcom_label')}: {checking_text}", "neutral", "refresh"
+            )
+            self._mtk_pill.set_state(
+                f"{translate('drivers.mtk_label')}: {checking_text}", "neutral", "refresh"
+            )
+            self._google_pill.set_state(
+                f"{translate('drivers.google_label')}: {checking_text}", "neutral", "refresh"
+            )
             self._drv_local_lbl.setText("")
             return
 
-        if st.qualcomm_installed:
-            self._qcom_pill.set_state(
-                f"{t('drivers.qcom_label')}: {t('drivers.installed')}", "success", "check_circle"
-            )
-        else:
-            self._qcom_pill.set_state(
-                f"{t('drivers.qcom_label')}: {t('drivers.not_installed')}", "warning", "alert_triangle"
-            )
+        self._set_driver_pill(self._qcom_pill, "drivers.qcom_label", status.qualcomm_installed)
+        self._set_driver_pill(self._mtk_pill, "drivers.mtk_label", status.mediatek_installed)
+        self._set_driver_pill(
+            self._google_pill,
+            "drivers.google_label",
+            status.google_fastboot_installed,
+            installed_tone="info",
+            missing_tone="neutral",
+            missing_icon="info",
+        )
 
-        if st.mediatek_installed:
-            self._mtk_pill.set_state(
-                f"{t('drivers.mtk_label')}: {t('drivers.installed')}", "success", "check_circle"
-            )
-        else:
-            self._mtk_pill.set_state(
-                f"{t('drivers.mtk_label')}: {t('drivers.not_installed')}", "warning", "alert_triangle"
-            )
-
-        if st.google_fastboot_installed:
-            self._google_pill.set_state(
-                f"{t('drivers.google_label')}: {t('drivers.installed')}", "info", "check_circle"
-            )
-        else:
-            self._google_pill.set_state(
-                f"{t('drivers.google_label')}: {t('drivers.not_installed')}", "neutral", "info"
-            )
-
-        total_local = len(st.local_inf_files) + len(st.local_installers)
-        if st.local_package_available:
+        local_count = len(status.local_inf_files) + len(status.local_installers)
+        if status.local_package_available:
             self._drv_local_lbl.setText(
-                t("drivers.local_ready", count=total_local, path=str(st.local_drivers_dir))
+                translate(
+                    "drivers.local_ready",
+                    count=local_count,
+                    path=str(status.local_drivers_dir),
+                )
             )
         else:
-            self._drv_local_lbl.setText(t("drivers.local_missing"))
+            self._drv_local_lbl.setText(translate("drivers.local_missing"))
 
     def sync_urls_from_settings(self) -> None:
         url_widgets = self._rows["lpmake"]["url_widgets"]
@@ -425,37 +469,46 @@ class ToolsPage(QWidget):
         return self._statuses
 
     def _render_statuses(self) -> None:
-        t = self.i18n.t
+        translate = self.i18n.t
         missing_any = False
-        for key, status in self._statuses.items():
-            w = self._rows[key]
+        for tool_key, status in self._statuses.items():
+            row_widgets = self._rows[tool_key]
             if status.found:
-                w["status_pill"].set_state(t("common.ready"), "success", "check_circle")
+                row_widgets["status_pill"].set_state(
+                    translate("common.ready"), "success", "check_circle"
+                )
                 detail = str(status.path)
                 if status.version_info:
                     detail += f"  ({status.version_info})"
-                w["path_lbl"].setText(detail)
+                row_widgets["path_lbl"].setText(detail)
             else:
                 missing_any = True
-                variant = "warning" if key in ("lpmake", "scrcpy") else "danger"
-                icon = "alert_triangle" if key in ("lpmake", "scrcpy") else "x_circle"
-                w["status_pill"].set_state(t("common.missing"), variant, icon)
+                is_optional = tool_key in OPTIONAL_TOOL_KEYS
+                row_widgets["status_pill"].set_state(
+                    translate("common.missing"),
+                    "warning" if is_optional else "danger",
+                    "alert_triangle" if is_optional else "x_circle",
+                )
                 if status.path and status.missing_files:
-                    w["path_lbl"].setText(
-                        f"{status.path} — {t('tools.missing_files', files=', '.join(status.missing_files))}"
+                    row_widgets["path_lbl"].setText(
+                        f"{status.path} — {translate('tools.missing_files', files=', '.join(status.missing_files))}"
                     )
                 else:
-                    w["path_lbl"].setText(t("tools.path_missing"))
+                    row_widgets["path_lbl"].setText(translate("tools.path_missing"))
 
-            w["custom_pill"].setVisible(status.is_custom_override)
-            w["reset_btn"].setVisible(status.is_custom_override)
+            row_widgets["custom_pill"].setVisible(status.is_custom_override)
+            row_widgets["reset_btn"].setVisible(status.is_custom_override)
 
         self._download_all_btn.setEnabled(missing_any and not self.is_busy())
 
-        # Offer 1-click import if platform-tools is missing in ./bin/ but installed on system PATH
-        pt_missing = not self._statuses.get("platform_tools", ToolStatus("platform_tools", "", False)).found
-        sys_pt = self.tool_manager.find_system_platform_tools_dir() if pt_missing else None
-        self._import_sys_btn.setVisible(bool(pt_missing and sys_pt))
+        # Gợi ý nhập nhanh nếu thiếu platform-tools trong ./bin/ nhưng hệ thống đã có sẵn trên PATH
+        pt_missing = not self._statuses.get(
+            "platform_tools", ToolStatus("platform_tools", "", False)
+        ).found
+        system_pt_dir = (
+            self.tool_manager.find_system_platform_tools_dir() if pt_missing else None
+        )
+        self._import_sys_btn.setVisible(bool(pt_missing and system_pt_dir))
 
     def _save_lpmake_url(self) -> None:
         url_widgets = self._rows["lpmake"]["url_widgets"]
@@ -468,66 +521,63 @@ class ToolsPage(QWidget):
 
     def _import_system_platform_tools(self) -> None:
         try:
-            dest = self.tool_manager.import_system_platform_tools()
-            self._log_console.append_log("OK", f"Imported system Platform-Tools -> {dest}")
+            dest_dir = self.tool_manager.import_system_platform_tools()
+            self._log_console.append_log("OK", f"Imported system Platform-Tools -> {dest_dir}")
             self.refresh_statuses(probe_versions=True)
         except Exception as exc:
             self._log_console.append_log("ERROR", str(exc))
 
-    def _browse_override(self, key: str) -> None:
-        if key == "platform_tools":
-            pt_hint = "fastboot.exe & DLLs" if IS_WINDOWS else "fastboot & adb"
-            folder = QFileDialog.getExistingDirectory(
-                self, f"Select platform-tools folder (containing {pt_hint})"
+    def _browse_override(self, tool_key: str) -> None:
+        if tool_key == "platform_tools":
+            hint = "fastboot.exe & DLLs" if IS_WINDOWS else "fastboot & adb"
+            selected_folder = QFileDialog.getExistingDirectory(
+                self, f"Select platform-tools folder (containing {hint})"
             )
-            if folder:
-                self.config_store.settings.platform_tools_override = folder
+            if selected_folder:
+                self.config_store.settings.platform_tools_override = selected_folder
                 self.config_store.save()
-                self._log_console.append_log("INFO", f"Custom Platform-Tools path set: {folder}")
+                self._log_console.append_log(
+                    "INFO", f"Custom Platform-Tools path set: {selected_folder}"
+                )
                 self.refresh_statuses(probe_versions=True)
-        elif key == "scrcpy":
-            folder = QFileDialog.getExistingDirectory(
+        elif tool_key == "scrcpy":
+            selected_folder = QFileDialog.getExistingDirectory(
                 self, f"Select scrcpy folder (containing {SCRCPY_BIN} & scrcpy-server)"
             )
-            if folder:
-                self.config_store.settings.scrcpy_override = folder
+            if selected_folder:
+                self.config_store.settings.scrcpy_override = selected_folder
                 self.config_store.save()
-                self._log_console.append_log("INFO", f"Custom Scrcpy path set: {folder}")
+                self._log_console.append_log("INFO", f"Custom Scrcpy path set: {selected_folder}")
                 self.refresh_statuses(probe_versions=True)
         else:
-            exe_label = PAYLOAD_DUMPER_BIN if key == "payload_dumper" else LPMAKE_BIN
+            exe_label = PAYLOAD_DUMPER_BIN if tool_key == "payload_dumper" else LPMAKE_BIN
             file_filter = (
                 "Windows Executable (*.exe);;All Files (*.*)" if IS_WINDOWS else "All Files (*)"
             )
-            file_path, _ = QFileDialog.getOpenFileName(
+            selected_file, _ = QFileDialog.getOpenFileName(
                 self, f"Select {exe_label}", "", file_filter
             )
-            if file_path:
-                if key == "payload_dumper":
-                    self.config_store.settings.payload_dumper_override = file_path
-                else:
-                    self.config_store.settings.lpmake_override = file_path
+            if selected_file:
+                setting_attr = TOOL_OVERRIDE_SETTING_ATTRS[tool_key]
+                setattr(self.config_store.settings, setting_attr, selected_file)
                 self.config_store.save()
-                self._log_console.append_log("INFO", f"Custom {exe_label} path set: {file_path}")
+                self._log_console.append_log(
+                    "INFO", f"Custom {exe_label} path set: {selected_file}"
+                )
                 self.refresh_statuses(probe_versions=True)
 
-    def _reset_override(self, key: str) -> None:
-        if key == "payload_dumper":
-            self.config_store.settings.payload_dumper_override = ""
-        elif key == "platform_tools":
-            self.config_store.settings.platform_tools_override = ""
-        elif key == "lpmake":
-            self.config_store.settings.lpmake_override = ""
-        elif key == "scrcpy":
-            self.config_store.settings.scrcpy_override = ""
+    def _reset_override(self, tool_key: str) -> None:
+        setting_attr = TOOL_OVERRIDE_SETTING_ATTRS.get(tool_key)
+        if setting_attr:
+            setattr(self.config_store.settings, setting_attr, "")
         self.config_store.save()
-        self._log_console.append_log("INFO", f"Reset custom path override for {key}.")
+        self._log_console.append_log("INFO", f"Reset custom path override for {tool_key}.")
         self.refresh_statuses(probe_versions=True)
 
     def _download_all_missing(self) -> None:
-        missing = [k for k, st in self._statuses.items() if not st.found]
-        if missing:
-            self._start_download(missing)
+        missing_keys = [key for key, status in self._statuses.items() if not status.found]
+        if missing_keys:
+            self._start_download(missing_keys)
 
     def _start_download(self, keys: List[str]) -> None:
         if self.is_busy():
@@ -553,43 +603,45 @@ class ToolsPage(QWidget):
         self._rescan_btn.setEnabled(not active)
         self._cancel_dl_btn.setVisible(active)
         self._cancel_dl_btn.setEnabled(active)
-        for k, w in self._rows.items():
-            w["dl_btn"].setEnabled(not active)
-            w["browse_btn"].setEnabled(not active)
-            if active and keys and k in keys:
-                w["prog_bar"].setRange(0, 0)
-                w["prog_bar"].setVisible(True)
-                w["prog_lbl"].setText(self.i18n.t("tools.download_started", tool=k))
-                w["prog_lbl"].setVisible(True)
+        for tool_key, row_widgets in self._rows.items():
+            row_widgets["dl_btn"].setEnabled(not active)
+            row_widgets["browse_btn"].setEnabled(not active)
+            if active and keys and tool_key in keys:
+                row_widgets["prog_bar"].setRange(0, 0)
+                row_widgets["prog_bar"].setVisible(True)
+                row_widgets["prog_lbl"].setText(
+                    self.i18n.t("tools.download_started", tool=tool_key)
+                )
+                row_widgets["prog_lbl"].setVisible(True)
             elif not active:
-                w["prog_bar"].setVisible(False)
-                w["prog_lbl"].setVisible(False)
+                row_widgets["prog_bar"].setVisible(False)
+                row_widgets["prog_lbl"].setVisible(False)
 
-    def _on_dl_progress(self, key: str, downloaded: int, total: int, status: str) -> None:
-        w = self._rows.get(key)
-        if not w:
+    def _on_dl_progress(self, tool_key: str, downloaded: int, total: int, status: str) -> None:
+        row_widgets = self._rows.get(tool_key)
+        if not row_widgets:
             return
         if total > 0:
-            w["prog_bar"].setRange(0, 100)
-            pct = min(100, int((downloaded / total) * 100))
-            w["prog_bar"].setValue(pct)
-            w["prog_lbl"].setText(
-                f"{status}: {format_bytes(downloaded)} / {format_bytes(total)} ({pct}%)"
+            row_widgets["prog_bar"].setRange(0, 100)
+            percent = min(100, int((downloaded / total) * 100))
+            row_widgets["prog_bar"].setValue(percent)
+            row_widgets["prog_lbl"].setText(
+                f"{status}: {format_bytes(downloaded)} / {format_bytes(total)} ({percent}%)"
             )
         else:
-            w["prog_bar"].setRange(0, 0)
-            w["prog_lbl"].setText(f"{status}: {format_bytes(downloaded)}")
+            row_widgets["prog_bar"].setRange(0, 0)
+            row_widgets["prog_lbl"].setText(f"{status}: {format_bytes(downloaded)}")
 
-    def _on_tool_finished(self, key: str, ok: bool, detail: str) -> None:
-        w = self._rows.get(key)
-        if w:
-            w["prog_bar"].setVisible(False)
-            w["prog_lbl"].setVisible(False)
+    def _on_tool_finished(self, tool_key: str, ok: bool, detail: str) -> None:
+        row_widgets = self._rows.get(tool_key)
+        if row_widgets:
+            row_widgets["prog_bar"].setVisible(False)
+            row_widgets["prog_lbl"].setVisible(False)
         if ok:
-            self._log_console.append_log("OK", self.i18n.t("tools.download_ok", tool=key))
+            self._log_console.append_log("OK", self.i18n.t("tools.download_ok", tool=tool_key))
         else:
             self._log_console.append_log(
-                "ERROR", self.i18n.t("tools.download_failed", tool=key, detail=detail)
+                "ERROR", self.i18n.t("tools.download_failed", tool=tool_key, detail=detail)
             )
 
     def _on_all_finished(self, _all_ok: bool) -> None:

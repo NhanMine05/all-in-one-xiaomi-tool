@@ -1,4 +1,4 @@
-"""Application Settings & Anti-Brick Safety Policy page."""
+"""Trang Cài đặt ứng dụng & Chính sách an toàn chống Brick."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -26,9 +25,15 @@ from core.models import APP_NAME, APP_VERSION
 from ui.theme import TOKENS as T, apply_card_shadow
 from ui.widgets import StatusPill, WrappedCheckBox, set_themed_icon, set_themed_pixmap
 
+SETTINGS_CONTAINER_MAX_WIDTH = 880
+CONCURRENCY_MIN = 1
+CONCURRENCY_MAX = 32
+SAVED_TOAST_DURATION_MS = 2500
+SAFETY_BULLET_COUNT = 3
+
 
 class SettingsPage(QWidget):
-    """Configures UI appearance, language, default output path, extraction threads, and tool URLs."""
+    """Cấu hình giao diện Sáng/Tối, ngôn ngữ, thư mục xuất mặc định, số luồng giải nén và URL công cụ."""
 
     language_changed = Signal(str)
     theme_changed = Signal(str)
@@ -48,134 +53,158 @@ class SettingsPage(QWidget):
         self.retranslate()
 
     def _build_ui(self) -> None:
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
 
         container = QWidget()
-        container.setMaximumWidth(880)
-        lay = QVBoxLayout(container)
-        lay.setContentsMargins(20, 16, 20, 20)
-        lay.setSpacing(14)
+        container.setMaximumWidth(SETTINGS_CONTAINER_MAX_WIDTH)
+        content_layout = QVBoxLayout(container)
+        content_layout.setContentsMargins(20, 16, 20, 20)
+        content_layout.setSpacing(14)
 
-        # ---- General Section ----
-        gen_panel = QFrame()
-        gen_panel.setProperty("panel", True)
-        apply_card_shadow(gen_panel, blur=18, y_offset=4)
-        gen_lay = QVBoxLayout(gen_panel)
-        gen_lay.setContentsMargins(18, 16, 18, 16)
-        gen_lay.setSpacing(10)
+        content_layout.addWidget(self._build_general_panel())
+        content_layout.addWidget(self._build_urls_panel())
+        content_layout.addWidget(self._build_safety_panel())
+
+        version_label = QLabel(f"{APP_NAME} v{APP_VERSION} · Python / PySide6 Qt6")
+        version_label.setProperty("role", "muted")
+        content_layout.addWidget(version_label)
+        content_layout.addStretch(1)
+
+        wrapper = QWidget()
+        wrapper_layout = QHBoxLayout(wrapper)
+        wrapper_layout.setContentsMargins(0, 0, 0, 0)
+        wrapper_layout.addWidget(container, 1)
+        wrapper_layout.addStretch(0)
+        scroll_area.setWidget(wrapper)
+        outer_layout.addWidget(scroll_area)
+
+    def _build_general_panel(self) -> QFrame:
+        """Dựng mục Cài đặt chung: Giao diện Sáng/Tối, Ngôn ngữ, Thư mục xuất và Số luồng."""
+        general_panel = QFrame()
+        general_panel.setProperty("panel", True)
+        apply_card_shadow(general_panel, blur=18, y_offset=4)
+        panel_layout = QVBoxLayout(general_panel)
+        panel_layout.setContentsMargins(18, 16, 18, 16)
+        panel_layout.setSpacing(10)
 
         self._gen_title_lbl = QLabel()
         self._gen_title_lbl.setProperty("role", "sectionTitle")
-        gen_lay.addWidget(self._gen_title_lbl)
+        panel_layout.addWidget(self._gen_title_lbl)
 
-        # Appearance Theme row (Light / Dark)
+        # Giao diện Sáng / Tối
         theme_row = QHBoxLayout()
         self._theme_lbl = QLabel()
         self._theme_lbl.setProperty("role", "secondary")
         self._theme_combo = QComboBox()
         self._theme_combo.addItem("", "light")
         self._theme_combo.addItem("", "dark")
-        t_idx = self._theme_combo.findData(getattr(self.config_store.settings, "theme", "light"))
-        if t_idx >= 0:
-            self._theme_combo.setCurrentIndex(t_idx)
+        theme_idx = self._theme_combo.findData(
+            getattr(self.config_store.settings, "theme", "light")
+        )
+        if theme_idx >= 0:
+            self._theme_combo.setCurrentIndex(theme_idx)
         self._theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
         theme_row.addWidget(self._theme_lbl, 1)
         theme_row.addWidget(self._theme_combo)
-        gen_lay.addLayout(theme_row)
+        panel_layout.addLayout(theme_row)
 
-        # Language row
+        # Ngôn ngữ giao diện
         lang_row = QHBoxLayout()
         self._lang_lbl = QLabel()
         self._lang_lbl.setProperty("role", "secondary")
         self._lang_combo = QComboBox()
         self._lang_combo.addItem("Tiếng Việt (Mặc định)", "vi")
         self._lang_combo.addItem("English", "en")
-        idx = self._lang_combo.findData(self.i18n.language)
-        if idx >= 0:
-            self._lang_combo.setCurrentIndex(idx)
+        lang_idx = self._lang_combo.findData(self.i18n.language)
+        if lang_idx >= 0:
+            self._lang_combo.setCurrentIndex(lang_idx)
         self._lang_combo.currentIndexChanged.connect(self._on_lang_combo_changed)
         lang_row.addWidget(self._lang_lbl, 1)
         lang_row.addWidget(self._lang_combo)
-        gen_lay.addLayout(lang_row)
+        panel_layout.addLayout(lang_row)
 
-        # Default Output Dir
+        # Thư mục xuất mặc định
         self._out_lbl = QLabel()
         self._out_lbl.setProperty("role", "metaKey")
-        out_row = QHBoxLayout()
-        out_row.setSpacing(8)
+        output_row = QHBoxLayout()
+        output_row.setSpacing(8)
         self._out_edit = QLineEdit(self.config_store.settings.default_output_dir)
         self._out_edit.setProperty("mono", True)
         self._out_browse_btn = QPushButton()
         self._out_browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         set_themed_icon(self._out_browse_btn, "folder", "text_primary", size=14)
         self._out_browse_btn.clicked.connect(self._browse_default_output)
-        out_row.addWidget(self._out_edit, 1)
-        out_row.addWidget(self._out_browse_btn)
-        gen_lay.addWidget(self._out_lbl)
-        gen_lay.addLayout(out_row)
+        output_row.addWidget(self._out_edit, 1)
+        output_row.addWidget(self._out_browse_btn)
+        panel_layout.addWidget(self._out_lbl)
+        panel_layout.addLayout(output_row)
 
-        # Concurrency
-        conc_row = QHBoxLayout()
+        # Số luồng giải nén payload.bin song song
+        concurrency_row = QHBoxLayout()
         self._conc_lbl = QLabel()
         self._conc_lbl.setProperty("role", "secondary")
         self._conc_spin = QSpinBox()
-        self._conc_spin.setRange(1, 32)
+        self._conc_spin.setRange(CONCURRENCY_MIN, CONCURRENCY_MAX)
         self._conc_spin.setValue(self.config_store.settings.extraction_concurrency)
-        conc_row.addWidget(self._conc_lbl, 1)
-        conc_row.addWidget(self._conc_spin)
-        gen_lay.addLayout(conc_row)
+        concurrency_row.addWidget(self._conc_lbl, 1)
+        concurrency_row.addWidget(self._conc_spin)
+        panel_layout.addLayout(concurrency_row)
 
         self._cleanup_chk = WrappedCheckBox()
         self._cleanup_chk.setChecked(self.config_store.settings.cleanup_logical_after_super)
-        gen_lay.addWidget(self._cleanup_chk)
+        panel_layout.addWidget(self._cleanup_chk)
+        return general_panel
 
-        lay.addWidget(gen_panel)
-
-        # ---- External URLs Section ----
+    def _build_urls_panel(self) -> QFrame:
+        """Dựng mục cấu hình URL tải nguồn mở của payload-dumper, Platform-Tools, lpmake và Scrcpy."""
         urls_panel = QFrame()
         urls_panel.setProperty("panel", True)
         apply_card_shadow(urls_panel, blur=18, y_offset=4)
-        u_lay = QVBoxLayout(urls_panel)
-        u_lay.setContentsMargins(16, 14, 16, 14)
-        u_lay.setSpacing(8)
+        panel_layout = QVBoxLayout(urls_panel)
+        panel_layout.setContentsMargins(16, 14, 16, 14)
+        panel_layout.setSpacing(8)
 
         self._urls_title_lbl = QLabel()
         self._urls_title_lbl.setProperty("role", "sectionTitle")
-        u_lay.addWidget(self._urls_title_lbl)
+        panel_layout.addWidget(self._urls_title_lbl)
 
+        settings = self.config_store.settings
         self._url_pd_lbl = QLabel()
         self._url_pd_lbl.setProperty("role", "metaKey")
-        self._url_pd_edit = QLineEdit(self.config_store.settings.payload_dumper_api_url)
+        self._url_pd_edit = QLineEdit(settings.payload_dumper_api_url)
         self._url_pd_edit.setProperty("mono", True)
 
         self._url_pt_lbl = QLabel()
         self._url_pt_lbl.setProperty("role", "metaKey")
-        self._url_pt_edit = QLineEdit(self.config_store.settings.platform_tools_url)
+        self._url_pt_edit = QLineEdit(settings.platform_tools_url)
         self._url_pt_edit.setProperty("mono", True)
 
         self._url_lp_lbl = QLabel()
         self._url_lp_lbl.setProperty("role", "metaKey")
-        self._url_lp_edit = QLineEdit(self.config_store.settings.lpmake_download_url)
+        self._url_lp_edit = QLineEdit(settings.lpmake_download_url)
         self._url_lp_edit.setProperty("mono", True)
 
         self._url_scrcpy_lbl = QLabel()
         self._url_scrcpy_lbl.setProperty("role", "metaKey")
-        self._url_scrcpy_edit = QLineEdit(self.config_store.settings.scrcpy_api_url)
+        self._url_scrcpy_edit = QLineEdit(settings.scrcpy_api_url)
         self._url_scrcpy_edit.setProperty("mono", True)
 
-        u_lay.addWidget(self._url_pd_lbl)
-        u_lay.addWidget(self._url_pd_edit)
-        u_lay.addWidget(self._url_pt_lbl)
-        u_lay.addWidget(self._url_pt_edit)
-        u_lay.addWidget(self._url_lp_lbl)
-        u_lay.addWidget(self._url_lp_edit)
-        u_lay.addWidget(self._url_scrcpy_lbl)
-        u_lay.addWidget(self._url_scrcpy_edit)
+        for widget in (
+            self._url_pd_lbl,
+            self._url_pd_edit,
+            self._url_pt_lbl,
+            self._url_pt_edit,
+            self._url_lp_lbl,
+            self._url_lp_edit,
+            self._url_scrcpy_lbl,
+            self._url_scrcpy_edit,
+        ):
+            panel_layout.addWidget(widget)
 
         save_row = QHBoxLayout()
         self._save_btn = QPushButton()
@@ -187,56 +216,41 @@ class SettingsPage(QWidget):
         save_row.addWidget(self._save_btn)
         save_row.addWidget(self._saved_pill)
         save_row.addStretch(1)
-        u_lay.addLayout(save_row)
+        panel_layout.addLayout(save_row)
+        return urls_panel
 
-        lay.addWidget(urls_panel)
+    def _build_safety_panel(self) -> QFrame:
+        """Dựng khung cam kết an toàn chống Brick (không bao giờ tạo lệnh khóa bootloader)."""
+        safety_panel = QFrame()
+        safety_panel.setProperty("banner", "success")
+        panel_layout = QVBoxLayout(safety_panel)
+        panel_layout.setContentsMargins(16, 14, 16, 14)
+        panel_layout.setSpacing(8)
 
-        # ---- Anti-Brick Safety Policy Section ----
-        safe_panel = QFrame()
-        safe_panel.setProperty("banner", "success")
-        s_lay = QVBoxLayout(safe_panel)
-        s_lay.setContentsMargins(16, 14, 16, 14)
-        s_lay.setSpacing(8)
-
-        s_hdr = QHBoxLayout()
-        s_hdr.setSpacing(8)
-        s_ic = QLabel()
-        set_themed_pixmap(s_ic, "shield_check", "success_fg", size=18)
+        header_row = QHBoxLayout()
+        header_row.setSpacing(8)
+        shield_icon = QLabel()
+        set_themed_pixmap(shield_icon, "shield_check", "success_fg", size=18)
         self._safety_title_lbl = QLabel()
         self._safety_title_lbl.setProperty("role", "success")
-        s_hdr.addWidget(s_ic)
-        s_hdr.addWidget(self._safety_title_lbl, 1)
-        s_lay.addLayout(s_hdr)
+        header_row.addWidget(shield_icon)
+        header_row.addWidget(self._safety_title_lbl, 1)
+        panel_layout.addLayout(header_row)
 
         self._safety_bullets: list[QLabel] = []
-        for _ in range(3):
-            b_lbl = QLabel()
-            b_lbl.setWordWrap(True)
-            b_lbl.setStyleSheet(
+        for _ in range(SAFETY_BULLET_COUNT):
+            bullet_label = QLabel()
+            bullet_label.setWordWrap(True)
+            bullet_label.setStyleSheet(
                 f"background: transparent; border: none; color: {T.text_primary}; font-size: 12px;"
             )
-            s_lay.addWidget(b_lbl)
-            self._safety_bullets.append(b_lbl)
-
-        lay.addWidget(safe_panel)
-
-        # Version footer
-        ver_lbl = QLabel(f"{APP_NAME} v{APP_VERSION} · Python / PySide6 Qt6")
-        ver_lbl.setProperty("role", "muted")
-        lay.addWidget(ver_lbl)
-        lay.addStretch(1)
-
-        wrapper = QWidget()
-        w_lay = QHBoxLayout(wrapper)
-        w_lay.setContentsMargins(0, 0, 0, 0)
-        w_lay.addWidget(container, 1)
-        w_lay.addStretch(0)
-        scroll.setWidget(wrapper)
-        outer.addWidget(scroll)
+            panel_layout.addWidget(bullet_label)
+            self._safety_bullets.append(bullet_label)
+        return safety_panel
 
     def apply_theme(self) -> None:
-        for b_lbl in self._safety_bullets:
-            b_lbl.setStyleSheet(
+        for bullet_label in self._safety_bullets:
+            bullet_label.setStyleSheet(
                 f"background: transparent; border: none; color: {T.text_primary}; font-size: 12px;"
             )
 
@@ -258,29 +272,29 @@ class SettingsPage(QWidget):
         self._url_lp_edit.setText(self.config_store.settings.lpmake_download_url)
 
     def retranslate(self) -> None:
-        t = self.i18n.t
-        self._gen_title_lbl.setText(t("settings.general_section"))
-        self._theme_lbl.setText(t("settings.theme_label"))
-        self._theme_combo.setItemText(0, t("settings.theme_light"))
-        self._theme_combo.setItemText(1, t("settings.theme_dark"))
-        self._lang_lbl.setText(t("settings.language_label"))
-        self._out_lbl.setText(t("settings.default_output_label"))
-        self._out_browse_btn.setText(t("common.browse"))
-        self._conc_lbl.setText(t("settings.concurrency_label"))
-        self._cleanup_chk.setText(t("settings.cleanup_logical_label"))
+        translate = self.i18n.t
+        self._gen_title_lbl.setText(translate("settings.general_section"))
+        self._theme_lbl.setText(translate("settings.theme_label"))
+        self._theme_combo.setItemText(0, translate("settings.theme_light"))
+        self._theme_combo.setItemText(1, translate("settings.theme_dark"))
+        self._lang_lbl.setText(translate("settings.language_label"))
+        self._out_lbl.setText(translate("settings.default_output_label"))
+        self._out_browse_btn.setText(translate("common.browse"))
+        self._conc_lbl.setText(translate("settings.concurrency_label"))
+        self._cleanup_chk.setText(translate("settings.cleanup_logical_label"))
 
-        self._urls_title_lbl.setText(t("settings.urls_section"))
-        self._url_pd_lbl.setText(t("settings.url_pd_label"))
-        self._url_pt_lbl.setText(t("settings.url_pt_label"))
-        self._url_lp_lbl.setText(t("settings.url_lp_label"))
-        self._url_scrcpy_lbl.setText(t("settings.url_scrcpy_label"))
-        self._save_btn.setText(t("settings.save_btn"))
-        self._saved_pill.set_state(t("settings.saved_toast"), "success", "check_circle")
+        self._urls_title_lbl.setText(translate("settings.urls_section"))
+        self._url_pd_lbl.setText(translate("settings.url_pd_label"))
+        self._url_pt_lbl.setText(translate("settings.url_pt_label"))
+        self._url_lp_lbl.setText(translate("settings.url_lp_label"))
+        self._url_scrcpy_lbl.setText(translate("settings.url_scrcpy_label"))
+        self._save_btn.setText(translate("settings.save_btn"))
+        self._saved_pill.set_state(translate("settings.saved_toast"), "success", "check_circle")
 
-        self._safety_title_lbl.setText(t("settings.safety_section"))
-        self._safety_bullets[0].setText(f"• {t('settings.safety_p1')}")
-        self._safety_bullets[1].setText(f"• {t('settings.safety_p2')}")
-        self._safety_bullets[2].setText(f"• {t('settings.safety_p3')}")
+        self._safety_title_lbl.setText(translate("settings.safety_section"))
+        self._safety_bullets[0].setText(f"• {translate('settings.safety_p1')}")
+        self._safety_bullets[1].setText(f"• {translate('settings.safety_p2')}")
+        self._safety_bullets[2].setText(f"• {translate('settings.safety_p3')}")
 
     def _on_theme_combo_changed(self) -> None:
         mode = self._theme_combo.currentData()
@@ -293,23 +307,25 @@ class SettingsPage(QWidget):
             self.language_changed.emit(lang)
 
     def _browse_default_output(self) -> None:
-        folder = QFileDialog.getExistingDirectory(
+        selected_folder = QFileDialog.getExistingDirectory(
             self, self.i18n.t("settings.default_output_label"), self._out_edit.text().strip()
         )
-        if folder:
-            self._out_edit.setText(folder)
+        if selected_folder:
+            self._out_edit.setText(selected_folder)
 
     def _save_settings(self) -> None:
-        s = self.config_store.settings
-        s.default_output_dir = self._out_edit.text().strip()
-        s.extraction_concurrency = self._conc_spin.value()
-        s.cleanup_logical_after_super = self._cleanup_chk.isChecked()
-        s.payload_dumper_api_url = self._url_pd_edit.text().strip()
-        s.platform_tools_url = self._url_pt_edit.text().strip()
-        s.lpmake_download_url = self._url_lp_edit.text().strip()
-        s.scrcpy_api_url = self._url_scrcpy_edit.text().strip()
+        settings = self.config_store.settings
+        settings.default_output_dir = self._out_edit.text().strip()
+        settings.extraction_concurrency = self._conc_spin.value()
+        settings.cleanup_logical_after_super = self._cleanup_chk.isChecked()
+        settings.payload_dumper_api_url = self._url_pd_edit.text().strip()
+        settings.platform_tools_url = self._url_pt_edit.text().strip()
+        settings.lpmake_download_url = self._url_lp_edit.text().strip()
+        settings.scrcpy_api_url = self._url_scrcpy_edit.text().strip()
         self.config_store.save()
         self.settings_saved.emit()
 
         self._saved_pill.setVisible(True)
-        QTimer.singleShot(2500, lambda: self._saved_pill.setVisible(False))
+        QTimer.singleShot(
+            SAVED_TOAST_DURATION_MS, lambda: self._saved_pill.setVisible(False)
+        )
