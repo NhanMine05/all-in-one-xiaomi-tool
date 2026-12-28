@@ -1,3 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <path d="M69 11 16 75h48l-5 42 53-64H64l5-42z" fill="#FF7A26" stroke="#C2410C" stroke-width="4" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="mi-cobalt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1947A6"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="34" fill="url(#mi-cobalt)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M33 86V42h28a14 14 0 0 1 14 14v30"/>
+    <path d="M54 62v24"/>
+    <path d="M95 42v44"/>
+  </g>
 </svg>

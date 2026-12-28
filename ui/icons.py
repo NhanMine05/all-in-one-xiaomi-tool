@@ -17,10 +17,9 @@ from PySide6.QtSvg import QSvgRenderer
 
 SVG_PATHS: Dict[str, str] = {
     "brand": (
-        '<rect x="3" y="3" width="18" height="18" rx="4"/>'
-        '<path d="M8 15V9h4a2 2 0 0 1 2 2v4"/>'
-        '<path d="M11 12v3"/>'
-        '<path d="M16.5 9v6"/>'
+        '<path d="M4 18V6h7a4 4 0 0 1 4 4v8"/>'
+        '<path d="M9.5 11.5V18"/>'
+        '<path d="M20 6v12"/>'
     ),
     "convert": (
         '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>'
@@ -285,10 +284,10 @@ APP_ICON_ICO = _ASSETS_DIR / "app_icon.ico"
 
 @lru_cache(maxsize=1)
 def app_icon() -> QIcon:
-    """Return the borderless product icon (transparent orange bolt, no plate).
+    """Return the unified Cobalt Blue MI product icon (transparent corners, no dark border).
 
     Rendered from vector at every shell icon size so the Windows title bar,
-    taskbar and Alt-Tab switcher all get a crisp mark with no dark backing.
+    taskbar, Alt-Tab switcher, and EXE shell icon match the Cobalt Bento brand tile.
     """
     icon = QIcon()
     if APP_ICON_SVG.exists():
@@ -305,5 +304,5 @@ def app_icon() -> QIcon:
     if icon.isNull() and APP_ICON_ICO.exists():
         icon = QIcon(str(APP_ICON_ICO))
     if icon.isNull():
-        icon = svg_icon("flash", "#FF7A26", size=24)
+        icon = svg_icon("brand", "#1D54B5", size=24)
     return icon
