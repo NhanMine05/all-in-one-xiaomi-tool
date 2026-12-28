@@ -1,8 +1,8 @@
 {
   "app": {
-    "name": "Xiaomi Recovery-to-Fastboot Studio",
-    "short_title": "Xiaomi Studio",
-    "subtitle": "Recovery → Fastboot",
+    "name": "All In One Xiaomi Tool",
+    "short_title": "AIO Xiaomi Tool",
+    "subtitle": "All In One Xiaomi Tool",
     "safety_rail_title": "Chống Brick Chủ Động",
     "safety_rail_desc": "Không bao giờ tạo script khóa bootloader"
   },
@@ -23,7 +23,7 @@
     "collapse_sidebar": "Thu gọn thanh điều hướng"
   },
   "overview": {
-    "page_title": "Xin chào, Xiaomi Studio!",
+    "page_title": "Xin chào, AIO Xiaomi Tool!",
     "page_subtitle": "Theo dõi thiết bị, dung lượng ổ đĩa, công cụ và thao tác ROM nhanh",
     "kpi_device": "Thiết bị kết nối",
     "kpi_bootloader": "Bootloader",

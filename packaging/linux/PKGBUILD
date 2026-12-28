@@ -4,7 +4,7 @@
 pkgname=xiaomi-recovery-to-fastboot-studio
 pkgver=1.5.2
 pkgrel=1
-pkgdesc="Xiaomi / Redmi / POCO Recovery-to-Fastboot ROM converter, Direct Flasher, ADB Debloater, Scrcpy & Vendor Boot No-AVB Studio"
+pkgdesc="All In One Xiaomi Tool (AIO Xiaomi Tool) — Recovery-to-Fastboot ROM converter, Direct Flasher, ADB Debloater, Scrcpy & Vendor Boot No-AVB"
 arch=('x86_64')
 url="https://github.com/NhanMine05/xiaomi-recovery-to-fastboot"
 license=('MIT')

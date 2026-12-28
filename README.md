@@ -1,6 +1,6 @@
 <a id="top"></a>
 
-# Xiaomi Recovery-to-Fastboot Studio
+# All In One Xiaomi Tool (AIO Xiaomi Tool)
 
 [![Test & Build (Windows + Linux)](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/actions/workflows/build-windows.yml/badge.svg)](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/actions/workflows/build-windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/NhanMine05/xiaomi-recovery-to-fastboot?label=Download)](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest)
@@ -42,8 +42,8 @@ Công cụ đa nền tảng (**Windows 10/11 & Linux x64**) giúp chuyển đổ
 ## Tải về & Yêu cầu
 
 - **Tải ứng dụng tại [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
-  - **Windows 10/11 (x64):** `XiaomiRecoveryToFastbootStudio.exe`
-  - **Linux CachyOS / Arch (x64):** `XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz` *(hoặc cài native bằng `packaging/linux/PKGBUILD`)*
+  - **Windows 10/11 (x64):** `AIOXiaomiTool.exe`
+  - **Linux CachyOS / Arch (x64):** `AIOXiaomiTool-linux-x64.tar.gz` *(hoặc cài native bằng `packaging/linux/PKGBUILD`)*
   - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.2_amd64.deb`
 - Điện thoại Xiaomi / Redmi / POCO **đã mở khóa Bootloader** (nếu flash ROM / `.img`).
 - Tệp Recovery `ROM.zip` (chứa `payload.bin`) **đúng mã máy (codename)**.
@@ -126,8 +126,8 @@ output/
 
 - **CachyOS / Arch Linux (gói `.tar.gz` độc lập):**
   ```bash
-  tar -xzf XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz
-  cd XiaomiRecoveryToFastbootStudio
+  tar -xzf AIOXiaomiTool-linux-x64.tar.gz
+  cd AIOXiaomiTool
   ./install-cachyos.sh   # Cài icon menu & kiểm tra android-udev
   ```
 - **CachyOS / Arch Linux (cài native qua `PKGBUILD`):**
@@ -167,8 +167,8 @@ A cross-platform (**Windows 10/11 & Linux x64**) desktop workstation for convert
 ## Download & Requirements
 
 - **Download from [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
-  - **Windows 10/11 (x64):** `XiaomiRecoveryToFastbootStudio.exe`
-  - **Linux CachyOS / Arch (x64):** `XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz` *(or native `packaging/linux/PKGBUILD`)*
+  - **Windows 10/11 (x64):** `AIOXiaomiTool.exe`
+  - **Linux CachyOS / Arch (x64):** `AIOXiaomiTool-linux-x64.tar.gz` *(or native `packaging/linux/PKGBUILD`)*
   - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.2_amd64.deb`
 - A Xiaomi / Redmi / POCO device with an **unlocked bootloader** (for ROM / `.img` flashing).
 - A `payload.bin`-based Recovery `ROM.zip` matching your exact **device codename**.
@@ -251,8 +251,8 @@ output/
 
 - **CachyOS / Arch Linux (standalone `.tar.gz`):**
   ```bash
-  tar -xzf XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz
-  cd XiaomiRecoveryToFastbootStudio
+  tar -xzf AIOXiaomiTool-linux-x64.tar.gz
+  cd AIOXiaomiTool
   ./install-cachyos.sh   # Installs desktop entry & checks android-udev
   ```
 - **CachyOS / Arch Linux (native `PKGBUILD`):**

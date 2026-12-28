@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# CachyOS / Arch Linux installer for Xiaomi Recovery-to-Fastboot Studio (standalone Linux bundle)
+# CachyOS / Arch Linux installer for All In One Xiaomi Tool (AIO Xiaomi Tool)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN_SRC="$SCRIPT_DIR/XiaomiRecoveryToFastbootStudio"
+BIN_SRC="$SCRIPT_DIR/AIOXiaomiTool"
 INSTALL_DIR="$HOME/.local/share/xiaomi-recovery-to-fastboot-app"
 BIN_LINK="$HOME/.local/bin/xiaomi-recovery-to-fastboot"
 ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 APP_DIR="$HOME/.local/share/applications"
 
 echo "=================================================================="
-echo "  Xiaomi Recovery-to-Fastboot Studio — CachyOS / Linux Installer"
+echo "  All In One Xiaomi Tool (AIO Xiaomi Tool) — CachyOS / Linux Installer"
 echo "=================================================================="
 
 if [ ! -f "$BIN_SRC" ]; then
@@ -22,9 +22,9 @@ chmod +x "$BIN_SRC"
 mkdir -p "$INSTALL_DIR" "$HOME/.local/bin" "$ICON_DIR" "$APP_DIR"
 
 echo "[1/3] Installing standalone binary into $INSTALL_DIR..."
-cp -f "$BIN_SRC" "$INSTALL_DIR/XiaomiRecoveryToFastbootStudio"
-chmod +x "$INSTALL_DIR/XiaomiRecoveryToFastbootStudio"
-ln -sf "$INSTALL_DIR/XiaomiRecoveryToFastbootStudio" "$BIN_LINK"
+cp -f "$BIN_SRC" "$INSTALL_DIR/AIOXiaomiTool"
+chmod +x "$INSTALL_DIR/AIOXiaomiTool"
+ln -sf "$INSTALL_DIR/AIOXiaomiTool" "$BIN_LINK"
 
 echo "[2/3] Installing desktop icon and application menu entry..."
 if [ -f "$SCRIPT_DIR/xiaomi-recovery-to-fastboot.svg" ]; then
@@ -33,10 +33,10 @@ fi
 cat > "$APP_DIR/xiaomi-recovery-to-fastboot.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Xiaomi Recovery-to-Fastboot Studio
-GenericName=Xiaomi ROM Converter & Fastboot Studio
+Name=All In One Xiaomi Tool
+GenericName=AIO Xiaomi Tool
 Comment=Convert Xiaomi Recovery ROMs to Fastboot, Direct Flash, ADB Debloat, Scrcpy & Vendor Boot No-AVB
-Exec=$INSTALL_DIR/XiaomiRecoveryToFastbootStudio
+Exec=$INSTALL_DIR/AIOXiaomiTool
 Icon=$ICON_DIR/xiaomi-recovery-to-fastboot.svg
 Terminal=false
 Categories=Utility;Development;System;
@@ -68,5 +68,5 @@ fi
 
 echo ""
 echo "[OK] Installed! Launch from your CachyOS application menu or run:"
-echo "     $INSTALL_DIR/XiaomiRecoveryToFastbootStudio"
+echo "     $INSTALL_DIR/AIOXiaomiTool"
 echo "     (Make sure ~/.local/bin is in PATH to run 'xiaomi-recovery-to-fastboot')"

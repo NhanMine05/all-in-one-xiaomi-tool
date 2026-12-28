@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-BIN_SRC="${1:-$REPO_ROOT/dist/XiaomiRecoveryToFastbootStudio}"
+BIN_SRC="${1:-$REPO_ROOT/dist/AIOXiaomiTool}"
 OUT_DIR="${2:-$REPO_ROOT/dist}"
 
 if [ ! -x "$BIN_SRC" ]; then
@@ -29,12 +29,12 @@ install -dm755 \
     "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps"
 
 # Standalone ELF binary
-install -Dm755 "$BIN_SRC" "$PKG_ROOT/opt/xiaomi-recovery-to-fastboot/XiaomiRecoveryToFastbootStudio"
+install -Dm755 "$BIN_SRC" "$PKG_ROOT/opt/xiaomi-recovery-to-fastboot/AIOXiaomiTool"
 
 # CLI launcher in /usr/bin
 cat > "$PKG_ROOT/usr/bin/xiaomi-recovery-to-fastboot" <<'EOF'
 #!/usr/bin/env bash
-exec /opt/xiaomi-recovery-to-fastboot/XiaomiRecoveryToFastbootStudio "$@"
+exec /opt/xiaomi-recovery-to-fastboot/AIOXiaomiTool "$@"
 EOF
 chmod 755 "$PKG_ROOT/usr/bin/xiaomi-recovery-to-fastboot"
 
@@ -59,7 +59,7 @@ Homepage: https://github.com/NhanMine05/xiaomi-recovery-to-fastboot
 Depends: libxcb-cursor0, libxkbcommon-x11-0, libegl1, libgl1, libdbus-1-3, libfontconfig1, libglib2.0-0
 Recommends: android-sdk-platform-tools-common
 Suggests: adb, fastboot, scrcpy
-Description: Xiaomi / Redmi / POCO Recovery-to-Fastboot Studio
+Description: All In One Xiaomi Tool (AIO Xiaomi Tool)
  Desktop workstation for converting Xiaomi / Redmi / POCO Recovery ROMs
  (payload.bin) into Fastboot ROMs (Hybrid fastbootd and MiFlash super.img),
  Direct Fastboot Flasher, Quick .img Flash & Multi-Mode Reboot, ADB Xiaomi

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Cross-platform PyInstaller spec for Xiaomi Recovery-to-Fastboot Studio (Windows .exe & Linux ELF)."""
+"""Cross-platform PyInstaller spec for All In One Xiaomi Tool (AIO Xiaomi Tool) (Windows .exe & Linux ELF)."""
 
 import sys
 from pathlib import Path
@@ -75,7 +75,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name="XiaomiRecoveryToFastbootStudio",
+    name="AIOXiaomiTool",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -373,7 +373,7 @@ def generate_linux_flash_script(
         "#!/usr/bin/env bash",
         "set -u",
         'echo "============================================================================"',
-        'echo "  Xiaomi Recovery-to-Fastboot Studio - Safe Linux Flash Script"',
+        'echo "  All In One Xiaomi Tool (AIO Xiaomi Tool) - Safe Linux Flash Script"',
         f'echo "  Target Device : {primary_codename}"',
         f'echo "  ROM Version   : {rom_version or "N/A"}"',
         f'echo "  Flash Mode    : {script_title}"',

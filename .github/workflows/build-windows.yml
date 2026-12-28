@@ -45,7 +45,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $exe = (Resolve-Path "dist\XiaomiRecoveryToFastbootStudio.exe").Path
+          $exe = (Resolve-Path "dist\AIOXiaomiTool.exe").Path
           Get-Item $exe | Select-Object Name, Length
           $p = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -NoNewWindow -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Windows EXE smoke-test failed with exit code $($p.ExitCode)" }
@@ -53,8 +53,8 @@ jobs:
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: XiaomiRecoveryToFastbootStudio-windows-x64
-          path: dist/XiaomiRecoveryToFastbootStudio.exe
+          name: AIOXiaomiTool-windows-x64
+          path: dist/AIOXiaomiTool.exe
           if-no-files-found: error
 
   build-linux:
@@ -99,7 +99,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          BIN="dist/XiaomiRecoveryToFastbootStudio"
+          BIN="dist/AIOXiaomiTool"
           test -x "$BIN"
           file "$BIN"
           ls -lh "$BIN"
@@ -108,17 +108,17 @@ jobs:
 
       - name: Package CachyOS / Linux release tarball
         run: |
-          STAGE="dist/linux_pkg/XiaomiRecoveryToFastbootStudio"
+          STAGE="dist/linux_pkg/AIOXiaomiTool"
           mkdir -p "$STAGE"
-          cp dist/XiaomiRecoveryToFastbootStudio "$STAGE/"
+          cp dist/AIOXiaomiTool "$STAGE/"
           cp packaging/linux/install-cachyos.sh "$STAGE/"
           cp packaging/linux/xiaomi-recovery-to-fastboot.desktop "$STAGE/"
           cp packaging/linux/xiaomi-recovery-to-fastboot.svg "$STAGE/"
           cp packaging/linux/PKGBUILD "$STAGE/"
           sed -i 's/\r$//' "$STAGE/install-cachyos.sh" "$STAGE/PKGBUILD" "$STAGE/xiaomi-recovery-to-fastboot.desktop"
-          chmod +x "$STAGE/XiaomiRecoveryToFastbootStudio" "$STAGE/install-cachyos.sh"
-          tar -czf dist/XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz -C dist/linux_pkg XiaomiRecoveryToFastbootStudio
-          ls -lh dist/XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz
+          chmod +x "$STAGE/AIOXiaomiTool" "$STAGE/install-cachyos.sh"
+          tar -czf dist/AIOXiaomiTool-linux-x64.tar.gz -C dist/linux_pkg AIOXiaomiTool
+          ls -lh dist/AIOXiaomiTool-linux-x64.tar.gz
 
       - name: Build & verify Debian/Ubuntu .deb package
         env:
@@ -127,7 +127,7 @@ jobs:
         run: |
           sed -i 's/\r$//' packaging/linux/build-deb.sh
           chmod +x packaging/linux/build-deb.sh
-          ./packaging/linux/build-deb.sh dist/XiaomiRecoveryToFastbootStudio dist
+          ./packaging/linux/build-deb.sh dist/AIOXiaomiTool dist
           DEB_FILE="$(ls dist/xiaomi-recovery-to-fastboot-studio_*_amd64.deb | head -n 1)"
           dpkg-deb --info "$DEB_FILE"
           dpkg-deb --contents "$DEB_FILE"
@@ -139,14 +139,14 @@ jobs:
       - name: Upload Linux x64 tarball artifact
         uses: actions/upload-artifact@v4
         with:
-          name: XiaomiRecoveryToFastbootStudio-linux-x64
-          path: dist/XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz
+          name: AIOXiaomiTool-linux-x64
+          path: dist/AIOXiaomiTool-linux-x64.tar.gz
           if-no-files-found: error
 
       - name: Upload Linux amd64 .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: XiaomiRecoveryToFastbootStudio-linux-deb
+          name: AIOXiaomiTool-linux-deb
           path: dist/xiaomi-recovery-to-fastboot-studio_*_amd64.deb
           if-no-files-found: error
 
@@ -163,19 +163,19 @@ jobs:
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
-          name: XiaomiRecoveryToFastbootStudio-windows-x64
+          name: AIOXiaomiTool-windows-x64
           path: release-assets
 
       - name: Download Linux tarball artifact
         uses: actions/download-artifact@v4
         with:
-          name: XiaomiRecoveryToFastbootStudio-linux-x64
+          name: AIOXiaomiTool-linux-x64
           path: release-assets
 
       - name: Download Linux .deb artifact
         uses: actions/download-artifact@v4
         with:
-          name: XiaomiRecoveryToFastbootStudio-linux-deb
+          name: AIOXiaomiTool-linux-deb
           path: release-assets
 
       - name: Publish GitHub Release on tag push
@@ -184,7 +184,7 @@ jobs:
           name: "v1.5.2 — Khôi phục icon MI, bỏ viền đen & đồng nhất màu Cobalt Blue"
           body_path: RELEASE_NOTES_v1.5.2.md
           files: |
-            release-assets/XiaomiRecoveryToFastbootStudio.exe
-            release-assets/XiaomiRecoveryToFastbootStudio-linux-x64.tar.gz
+            release-assets/AIOXiaomiTool.exe
+            release-assets/AIOXiaomiTool-linux-x64.tar.gz
             release-assets/xiaomi-recovery-to-fastboot-studio_*_amd64.deb
           generate_release_notes: false

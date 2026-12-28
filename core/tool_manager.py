@@ -69,7 +69,7 @@ REQUIRED_SCRCPY_FILES = (
     "scrcpy-server",
 )
 
-USER_AGENT = "XiaomiRecoveryToFastbootStudio/1.2 (+https://github.com)"
+USER_AGENT = "AIOXiaomiTool/1.5 (+https://github.com)"
 
 MIN_PE_HEADER_BYTES = 64
 MIN_ELF_HEADER_BYTES = 16

@@ -1,8 +1,8 @@
 {
   "app": {
-    "name": "Xiaomi Recovery-to-Fastboot Studio",
-    "short_title": "Xiaomi Studio",
-    "subtitle": "Recovery → Fastboot",
+    "name": "All In One Xiaomi Tool",
+    "short_title": "AIO Xiaomi Tool",
+    "subtitle": "All In One Xiaomi Tool",
     "safety_rail_title": "Anti-Brick Guard",
     "safety_rail_desc": "Bootloader relock scripts are permanently disabled"
   },
@@ -23,7 +23,7 @@
     "collapse_sidebar": "Collapse navigation sidebar"
   },
   "overview": {
-    "page_title": "Welcome to Xiaomi Studio",
+    "page_title": "Welcome to AIO Xiaomi Tool",
     "page_subtitle": "Monitor connected devices, workspace storage, binaries, and ROM workflows",
     "kpi_device": "Connected Device",
     "kpi_bootloader": "Bootloader",

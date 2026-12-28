@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 
-APP_NAME = "Xiaomi Recovery-to-Fastboot Studio"
+APP_NAME = "All In One Xiaomi Tool"
+APP_SHORT_NAME = "AIO Xiaomi Tool"
 APP_VERSION = "1.5.2"
 
 IS_WINDOWS = os.name == "nt"

@@ -436,7 +436,7 @@ class ScrcpyPage(QWidget):
         )
         window_title = ""
         if device and (device.product or device.model):
-            window_title = f"{device.product or device.model} — Xiaomi Studio Scrcpy"
+            window_title = f"{device.product or device.model} — AIO Xiaomi Tool Scrcpy"
 
         return ScrcpyOptions(
             serial=serial,
