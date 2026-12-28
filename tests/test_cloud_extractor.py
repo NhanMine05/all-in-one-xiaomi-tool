@@ -22,16 +22,24 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from core import cloud_extractor as ce
 from core.cloud_extractor import (
     CANONICAL_REGIONS,
+    LOOKUP_SOURCES,
     ROM_MIRRORS,
     CloudExtractSummary,
     CloudExtractWorker,
     CloudSession,
     RomLookupEntry,
+    lookup_mifirm_roms,
+    lookup_mirom_ezbox_roms,
     lookup_xiaomi_recovery_roms,
     merge_rom_lookup_entries,
     normalize_region_label,
     parse_hyperos_fans_device_json,
     parse_hyperos_fans_index,
+    parse_mifirm_ajax_models,
+    parse_mifirm_download_filename,
+    parse_mifirm_model_zip_links,
+    parse_mirom_ezbox_device_html,
+    parse_mirom_ezbox_index,
     parse_rom_zip_metadata,
     parse_xiaomirom_region_zips,
     parse_xiaomirom_series_links,
@@ -373,6 +381,116 @@ def test_merge_rom_lookup_entries_dedup_and_parallel_lookup(monkeypatch: pytest.
     assert len(xfu_res) == 1
     assert xfu_res[0].source == "XiaomiFirmwareUpdater"
     assert xfu_res[0].region == "China"
+
+
+def test_mifirm_and_mirom_ezbox_parsers_and_five_source_parallel_lookup(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "mifirm.net" in LOOKUP_SOURCES
+    assert "mirom.ezbox.idv.tw" in LOOKUP_SOURCES
+
+    # 1. MiFirm model HTML must keep ZIP tabs only and ignore Fastboot .tgz tabs
+    mifirm_model_html = (
+        '<div id="cn-fastboot-stable"><table><tbody>'
+        '<tr><td>OS4.0.8.0.XPMCNXM</td><td>17.0</td><td>12G</td><td>2026-12-01</td><td>10</td>'
+        '<td><a href=" https://mifirm.net/download/11111">Download</a></td></tr>'
+        '</tbody></table></div>'
+        '<div id="cn-zip-stable"><table><tbody>'
+        '<tr><td> OS4.0.8.0.XPMCNXM </td><td>17.0</td><td>9.5G</td><td>2026-12-02</td><td>34</td>'
+        '<td><a href="https://mifirm.net/downloadzip/29988">Download</a></td></tr>'
+        '</tbody></table></div>'
+        '<div id="global-zip-stable"><table><tbody>'
+        '<tr><td> OS4.0.4.0.XPMMIXM </td><td>17.0</td><td>8.3G</td><td>2026-12-22</td><td>20</td>'
+        '<td><a href="/downloadzip/30228">Download</a></td></tr>'
+        '</tbody></table></div>'
+    )
+    zip_rows = parse_mifirm_model_zip_links(mifirm_model_html, max_per_region=2)
+    assert zip_rows == [
+        ("China", "OS4.0.8.0.XPMCNXM", "17.0", "https://mifirm.net/downloadzip/29988"),
+        ("Global", "OS4.0.4.0.XPMMIXM", "17.0", "https://mifirm.net/downloadzip/30228"),
+    ]
+
+    dl_html = (
+        '<div class="col-4 mt-2 fw-information-title">File name</div>'
+        '<div class="col-8">myron-ota_full-OS4.0.8.0.XPMCNXM-user-17.0-ca83a8bdc4.zip</div>'
+    )
+    assert (
+        parse_mifirm_download_filename(dl_html)
+        == "myron-ota_full-OS4.0.8.0.XPMCNXM-user-17.0-ca83a8bdc4.zip"
+    )
+    assert parse_mifirm_ajax_models(
+        {
+            "suggestions": [
+                {"data": "myron", "value": "[myron] Redmi K90 Pro Max"},
+                {"data": "myron", "value": "duplicate"},
+            ]
+        }
+    ) == ["myron"]
+
+    # 2. MiROM EzBox must extract full OTAs, infer regions from build codes, and skip incremental OTAs
+    ezbox_html = (
+        '<a href="https://bigota.d.miui.com/OS4.0.8.0.XPMCNXM/myron-ota_full-OS4.0.8.0.XPMCNXM-user-17.0-ca83a8bdc4.zip">CN</a>'
+        '<a href="https://hugeota.d.miui.com/OS4.0.8.0.XPMCNXM/myron-ota_full-OS4.0.8.0.XPMCNXM-user-17.0-ca83a8bdc4.zip">CN mirror</a>'
+        '<a href="https://bigota.d.miui.com/OS4.0.3.0.XPMEUXM/myron_eea_global-ota_incremental-OS4.0.1.0.XPMEUXM-OS4.0.3.0.XPMEUXM-user-17.0-43d5af4a6d.zip">Inc</a>'
+        '<a href="https://bigota.d.miui.com/OS4.0.1.0.XPMTWXM/myron_tw_global-ota_full-OS4.0.1.0.XPMTWXM-user-17.0-05b5dcf568.zip">TW</a>'
+    )
+    ezbox_entries = parse_mirom_ezbox_device_html(ezbox_html)
+    assert [(e.region, e.version, e.source) for e in ezbox_entries] == [
+        ("China", "OS4.0.8.0.XPMCNXM", "mirom.ezbox.idv.tw"),
+        ("Taiwan", "OS4.0.1.0.XPMTWXM", "mirom.ezbox.idv.tw"),
+    ]
+    assert all(e.url.startswith(ROM_MIRRORS[0]) for e in ezbox_entries)
+    assert parse_mirom_ezbox_index(
+        '<a href="/en/phone/myron/">Redmi K90 Pro Max</a><a href="/en/phone/houji/">Xiaomi 14</a>',
+        "k90 pro max",
+    ) == ["myron"]
+
+    # 3. End-to-end 5-source parallel lookup with mifirm.net, mirom.ezbox.idv.tw, and XFU active together
+    def fake_get_multi(url: str, timeout: float = 12.0) -> str:
+        if "mifirm.net/ajax/model" in url:
+            return json.dumps({"suggestions": [{"data": "myron", "value": "[myron] Redmi K90 Pro Max"}]})
+        if "mifirm.net/model/myron.ttt" in url:
+            return mifirm_model_html
+        if "mifirm.net/downloadzip/29988" in url:
+            return dl_html
+        if "mifirm.net/downloadzip/30228" in url:
+            return '<div class="col-4">File name</div><div class="col-8">myron_global-ota_full-OS4.0.4.0.XPMMIXM-user-17.0-2463abfee1.zip</div>'
+        if "mirom.ezbox.idv.tw/en/phone/myron/" in url:
+            return ezbox_html
+        if "miui-updates-tracker" in url:
+            return (
+                "- codename: myron\n"
+                "  method: Recovery\n"
+                "  name: Redmi K90 Pro Max Indonesia\n"
+                f"  link: {ROM_MIRRORS[0]}/OS4.0.2.0.XPMIDXM/myron_id_global-ota_full-OS4.0.2.0.XPMIDXM-user-17.0-3cbb20d8f3.zip\n"
+            )
+        raise RuntimeError(f"404 {url}")
+
+    monkeypatch.setattr(ce, "_http_get_text", fake_get_multi)
+    assert len(lookup_mifirm_roms("k90 pro max")) == 2
+    assert len(lookup_mirom_ezbox_roms("myron")) == 2
+
+    merged_all = lookup_xiaomi_recovery_roms("myron")
+    assert [(e.region, e.source) for e in merged_all] == [
+        ("China", "mifirm.net"),
+        ("Global", "mifirm.net"),
+        ("Taiwan", "mirom.ezbox.idv.tw"),
+        ("Indonesia", "XiaomiFirmwareUpdater"),
+    ]
+    # China ROM was returned by both mifirm.net and mirom.ezbox.idv.tw -> both recorded in .sources
+    assert merged_all[0].sources == ("mifirm.net", "mirom.ezbox.idv.tw")
+
+    # Source dropdown includes all 5 sources and filtering by a secondary confirming source still matches
+    dlg = XiaomiRomLookupDialog(I18nManager("vi"))
+    combo_sources = [dlg._source_combo.itemData(i) for i in range(dlg._source_combo.count())]
+    assert combo_sources == ["", *LOOKUP_SOURCES]
+    dlg._on_lookup_ok(merged_all)
+    ezbox_idx = dlg._source_combo.findData("mirom.ezbox.idv.tw")
+    dlg._source_combo.setCurrentIndex(ezbox_idx)
+    assert dlg._table.rowCount() == 2
+    assert dlg._table.item(0, 1).text() == "mirom.ezbox.idv.tw"
+    dlg.close()
+    dlg.deleteLater()
 
 
 def test_rom_lookup_dialog_empty_state_and_show_all_regions_ui(qapp: QApplication) -> None:

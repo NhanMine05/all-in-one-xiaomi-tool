@@ -26,12 +26,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.cloud_extractor import CANONICAL_REGIONS, RomLookupEntry, RomLookupWorker
+from core.cloud_extractor import (
+    CANONICAL_REGIONS,
+    LOOKUP_SOURCES,
+    RomLookupEntry,
+    RomLookupWorker,
+)
 from core.i18n import I18nManager
 from ui.theme import TOKENS as T
 from ui.widgets import escape_btn_text, set_dynamic_prop, set_themed_icon, set_themed_pixmap
 
-_LOOKUP_SOURCES: Tuple[str, ...] = ("hyperos.fans", "xiaomirom.com", "XiaomiFirmwareUpdater")
+_LOOKUP_SOURCES: Tuple[str, ...] = LOOKUP_SOURCES
 _EXAMPLE_CODENAMES: Tuple[str, ...] = ("songyuan", "myron", "fuxi", "houji")
 _MAX_QUICK_REGION_CHIPS = 5
 
@@ -472,7 +477,17 @@ class XiaomiRomLookupDialog(QDialog):
         )
 
     @staticmethod
-    def _format_source_counts(entries: List[RomLookupEntry]) -> str:
+    def _entry_sources(entry: RomLookupEntry) -> Tuple[str, ...]:
+        if entry.sources:
+            return entry.sources
+        return (entry.source,) if entry.source else ()
+
+    @classmethod
+    def _format_source_counts(
+        cls, entries: List[RomLookupEntry], active_source: str = ""
+    ) -> str:
+        if active_source:
+            return f"{active_source}: {len(entries)}" if entries else "—"
         counts = Counter((entry.source or "unknown") for entry in entries)
         parts: List[str] = []
         for source_name in _LOOKUP_SOURCES:
@@ -490,6 +505,10 @@ class XiaomiRomLookupDialog(QDialog):
             return QColor(T.info_fg)
         if normalized == "xiaomirom.com":
             return QColor(T.success_fg)
+        if normalized == "mifirm.net":
+            return QColor(T.accent_soft_fg)
+        if normalized == "mirom.ezbox.idv.tw":
+            return QColor(T.warning_fg)
         return QColor(T.text_secondary)
 
     def _render_table_rows(self) -> None:
@@ -498,16 +517,19 @@ class XiaomiRomLookupDialog(QDialog):
         source_font = QFont(self.font())
         source_font.setWeight(QFont.Weight.DemiBold)
 
+        active_source = str(self._source_combo.currentData() or "")
         for row_idx, entry in enumerate(self._filtered_entries):
             region_item = QTableWidgetItem(entry.region)
             region_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            source_label = entry.source or "—"
-            source_item = QTableWidgetItem(source_label)
+            all_sources = self._entry_sources(entry)
+            display_source = active_source or entry.source or "—"
+            source_item = QTableWidgetItem(display_source)
             source_item.setFont(source_font)
             source_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            source_item.setForeground(self._source_fg_color(entry.source))
-            source_item.setToolTip(f"{source_label}\n{entry.url}")
+            source_item.setForeground(self._source_fg_color(display_source))
+            sources_tip = " · ".join(all_sources) if all_sources else display_source
+            source_item.setToolTip(f"{sources_tip}\n{entry.url}")
 
             version_item = QTableWidgetItem(entry.version)
             version_item.setFont(mono_font)
@@ -540,7 +562,10 @@ class XiaomiRomLookupDialog(QDialog):
             entry
             for entry in self._entries
             if (not region_filter or entry.region.lower() == region_filter.lower())
-            and (not source_filter or (entry.source or "").lower() == source_filter.lower())
+            and (
+                not source_filter
+                or source_filter.lower() in {src.lower() for src in self._entry_sources(entry)}
+            )
         ]
         self._render_table_rows()
 
@@ -551,7 +576,9 @@ class XiaomiRomLookupDialog(QDialog):
         if has_rows:
             self._content_stack.setCurrentIndex(self._PAGE_TABLE)
             self._table.selectRow(0)
-            source_summary = self._format_source_counts(self._filtered_entries)
+            source_summary = self._format_source_counts(
+                self._filtered_entries, active_source=source_filter
+            )
             if region_filter or source_filter:
                 filter_parts = [part for part in (region_filter, source_filter) if part]
                 self._status_lbl.setText(

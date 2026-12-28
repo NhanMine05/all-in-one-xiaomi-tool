@@ -1,4 +1,4 @@
-"""Tra cứu link Xiaomi Recovery ROM đa nguồn (hyperos.fans, xiaomirom.com, XiaomiFirmwareUpdater)."""
+"""Tra cứu link Xiaomi Recovery ROM đa nguồn (hyperos.fans, xiaomirom.com, mifirm.net, mirom.ezbox.idv.tw, XiaomiFirmwareUpdater)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,21 @@ XFU_LATEST_YML_URL = (
     "https://raw.githubusercontent.com/XiaomiFirmwareUpdater/"
     "miui-updates-tracker/master/data/latest.yml"
 )
+MIFIRM_BASE_URL = "https://mifirm.net"
+MIFIRM_MODEL_URL = "https://mifirm.net/model/{codename}.ttt"
+MIFIRM_AJAX_MODEL_URL = "https://mifirm.net/ajax/model?query={query}"
+MIROM_EZBOX_BASE_URL = "https://mirom.ezbox.idv.tw"
+MIROM_EZBOX_DEVICE_URL = "https://mirom.ezbox.idv.tw/en/phone/{codename}/"
+MIROM_EZBOX_INDEX_URL = "https://mirom.ezbox.idv.tw/en/phone/"
+
+# Danh sách nguồn tra cứu theo thứ tự hiển thị & ưu tiên trên giao diện
+LOOKUP_SOURCES: Tuple[str, ...] = (
+    "hyperos.fans",
+    "xiaomirom.com",
+    "mifirm.net",
+    "mirom.ezbox.idv.tw",
+    "XiaomiFirmwareUpdater",
+)
 
 CANONICAL_REGIONS: Tuple[str, ...] = (
     "China",
@@ -42,6 +57,11 @@ FAST_LOOKUP_TIMEOUT_SECONDS = 10.0
 CATALOG_LOOKUP_TIMEOUT_SECONDS = 15.0
 MAX_XIAOMIROM_PAGES = 10
 MAX_XIAOMIROM_WORKERS = 6
+MAX_MIFIRM_PER_REGION = 3
+MAX_MIFIRM_DOWNLOAD_PAGES = 15
+MAX_MIFIRM_WORKERS = 6
+MAX_MIROM_EZBOX_PER_REGION = 8
+MAX_LOOKUP_PARALLEL_SOURCES = 5
 
 _REGION_EXACT_MAP: Dict[str, str] = {
     "cn": "China",
@@ -98,11 +118,19 @@ _REGION_CODE_PAIRS: Tuple[Tuple[str, str], ...] = (
 )
 
 _SOURCE_PRIORITY: Dict[str, int] = {
-    "hyperos.fans": 3,
-    "xiaomirom.com": 2,
+    "hyperos.fans": 5,
+    "xiaomirom.com": 4,
+    "mifirm.net": 3,
+    "mirom.ezbox.idv.tw": 2,
     "XiaomiFirmwareUpdater": 1,
 }
 _MISSING_META_VALUES = frozenset({"", "Unknown", "—"})
+
+# Mã vùng 2 ký tự trong mã bản dựng 7 chữ cái của Xiaomi (vd: OS4.0.8.0.XPMCNXM -> CN)
+_BUILD_REGION_CODE_RE = re.compile(
+    r"\.[A-Z]{3}(CN|MI|EU|TW|IN|ID|RU|TR|JP|KR|LM|MX)[A-Z]{2}$",
+    re.IGNORECASE,
+)
 
 _XIAOMIROM_LINK_RE = re.compile(
     r'(?:href|nav)=["\']?((?:https?://xiaomirom\.com)?/rom/[^\s"\'<>]+)',
@@ -111,6 +139,23 @@ _XIAOMIROM_LINK_RE = re.compile(
 _XIAOMIROM_ZIP_RE = re.compile(
     r"([A-Za-z0-9._-]+(?:-ota_full-[A-Za-z0-9._-]+-user-[0-9.]+-[0-9a-fA-F]{8,16}"
     r"|_[A-Za-z0-9._-]+_[0-9a-fA-F]{10}_[0-9.]+)\.zip)"
+)
+_MIFIRM_ZIP_SECTION_RE = re.compile(
+    r'id=["\']([a-z0-9_-]+)-zip-(stable|dev)["\']',
+    re.IGNORECASE,
+)
+_MIFIRM_ROW_RE = re.compile(
+    r"<tr[^>]*>\s*<td[^>]*>\s*([^<\s]+)\s*</td>\s*<td[^>]*>\s*([^<]*?)\s*</td>.*?"
+    r'href=["\']\s*((?:https?://mifirm\.net)?/downloadzip/\d+)\s*["\']',
+    re.IGNORECASE | re.DOTALL,
+)
+_MIFIRM_FILENAME_RE = re.compile(
+    r"File\s+name\s*</div>\s*<div[^>]*>\s*([^<\s]+\.zip)\s*</div>",
+    re.IGNORECASE,
+)
+_MIROM_EZBOX_INDEX_RE = re.compile(
+    r'<a[^>]+href=["\']/en/phone/([a-z0-9_]+)/["\'][^>]*>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -122,6 +167,8 @@ class RomLookupEntry:
     filename: str
     url: str
     source: str = ""
+    # Danh sách toàn bộ nguồn cùng xác nhận tệp ROM này sau khi gộp trùng lặp
+    sources: Tuple[str, ...] = ()
 
 
 def _http_get_text(url: str, timeout: float = DEFAULT_LOOKUP_TIMEOUT_SECONDS) -> str:
@@ -173,6 +220,14 @@ def normalize_region_label(raw: str) -> str:
 
 def _detect_region_label(slug: str) -> str:
     return normalize_region_label(slug)
+
+
+def _detect_region_from_version_or_name(version: str, filename: str) -> str:
+    """Suy ra khu vực từ mã bản dựng 7 chữ cái (vd: XPMCNXM -> China), dự phòng tên tệp."""
+    build_match = _BUILD_REGION_CODE_RE.search((version or "").strip())
+    if build_match:
+        return normalize_region_label(build_match.group(1))
+    return normalize_region_label(filename)
 
 
 def _version_sort_key(version: str) -> Tuple[int, Tuple[int, ...], str]:
@@ -518,8 +573,297 @@ def lookup_xiaomirom_roms(query: str) -> List[RomLookupEntry]:
     return results
 
 
+def parse_mifirm_ajax_models(payload: object, max_matches: int = 3) -> List[str]:
+    """Trích xuất danh sách mã máy (codename) từ JSON autocomplete của mifirm.net/ajax/model."""
+    if not isinstance(payload, dict):
+        return []
+    suggestions = payload.get("suggestions")
+    if not isinstance(suggestions, list):
+        return []
+    codenames: List[str] = []
+    seen = set()
+    for item in suggestions:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("data") or "").strip().lower()
+        if code and re.fullmatch(r"[a-z0-9_-]+", code) and code not in seen:
+            seen.add(code)
+            codenames.append(code)
+            if len(codenames) >= max_matches:
+                break
+    return codenames
+
+
+def parse_mifirm_model_zip_links(
+    model_html: str,
+    max_per_region: int = MAX_MIFIRM_PER_REGION,
+) -> List[Tuple[str, str, str, str]]:
+    """Trích danh sách (region, os_version, android_ver, downloadzip_url) từ các bảng ZIP của mifirm.net."""
+    section_matches = list(_MIFIRM_ZIP_SECTION_RE.finditer(model_html))
+    if not section_matches:
+        return []
+
+    by_region: Dict[str, List[Tuple[int, str, str, str]]] = {}
+    seen_urls = set()
+
+    for idx, section_match in enumerate(section_matches):
+        region = normalize_region_label(section_match.group(1))
+        branch_priority = 0 if section_match.group(2).lower() == "stable" else 1
+        start_pos = section_match.end()
+        # Cắt đoạn HTML đến trước panel tab tiếp theo để không trộn dữ liệu Fastboot/.tgz
+        next_pane = re.search(
+            r'id=["\'][a-z0-9_-]+-(?:fastboot|zip)-(?:stable|dev)["\']',
+            model_html[start_pos:],
+            re.IGNORECASE,
+        )
+        end_pos = start_pos + next_pane.start() if next_pane else len(model_html)
+        section_html = model_html[start_pos:end_pos]
+
+        for row_match in _MIFIRM_ROW_RE.finditer(section_html):
+            os_version = row_match.group(1).strip()
+            android_version = row_match.group(2).strip() or "—"
+            href = row_match.group(3).strip()
+            if href.startswith("/"):
+                href = MIFIRM_BASE_URL + href
+            if href in seen_urls or not os_version:
+                continue
+            seen_urls.add(href)
+            by_region.setdefault(region, []).append(
+                (branch_priority, os_version, android_version, href)
+            )
+
+    selected: List[Tuple[str, str, str, str]] = []
+    for region in sorted(
+        by_region.keys(),
+        key=lambda reg: (_REGION_ORDER.get(reg, _UNKNOWN_REGION_ORDER), reg),
+    ):
+        bucket = by_region[region]
+        bucket.sort(key=lambda item: _version_sort_key(item[1]), reverse=True)
+        bucket.sort(key=lambda item: item[0])
+        for _prio, os_version, android_version, dl_url in bucket[:max_per_region]:
+            selected.append((region, os_version, android_version, dl_url))
+    return selected[:MAX_MIFIRM_DOWNLOAD_PAGES]
+
+
+def parse_mifirm_download_filename(download_html: str) -> Optional[str]:
+    """Đọc tên tệp Recovery ROM `.zip` chính thức từ trang chi tiết mifirm.net/downloadzip/<id>."""
+    match = _MIFIRM_FILENAME_RE.search(download_html)
+    if match:
+        return match.group(1).strip()
+    fallback_match = _XIAOMIROM_ZIP_RE.search(download_html)
+    return fallback_match.group(1).strip() if fallback_match else None
+
+
+def lookup_mifirm_roms(
+    query: str,
+    max_per_region: int = MAX_MIFIRM_PER_REGION,
+) -> List[RomLookupEntry]:
+    """Truy vấn mifirm.net (ưu tiên trang /model/<codename>.ttt, dự phòng tìm qua /ajax/model)."""
+    normalized_query = query.strip().lower()
+    if not normalized_query:
+        return []
+    base_codename = normalized_query.split("_")[0]
+
+    candidate_rows: List[Tuple[str, str, str, str]] = []
+    # 1. Tra trực tiếp trang model theo codename
+    for candidate_code in dict.fromkeys([normalized_query, base_codename]):
+        if not re.fullmatch(r"[a-z0-9_-]+", candidate_code):
+            continue
+        try:
+            model_html = _fetch_text(
+                MIFIRM_MODEL_URL.format(codename=candidate_code),
+                timeout=FAST_LOOKUP_TIMEOUT_SECONDS,
+            )
+            candidate_rows = parse_mifirm_model_zip_links(
+                model_html, max_per_region=max_per_region
+            )
+            if candidate_rows:
+                break
+        except Exception:
+            pass
+
+    # 2. Dự phòng tra mã máy theo tên thương mại qua JSON autocomplete của MiFirm
+    if not candidate_rows:
+        try:
+            ajax_url = MIFIRM_AJAX_MODEL_URL.format(
+                query=urllib.parse.quote(normalized_query)
+            )
+            matched_codes = parse_mifirm_ajax_models(
+                json.loads(_fetch_text(ajax_url, timeout=FAST_LOOKUP_TIMEOUT_SECONDS)),
+                max_matches=2,
+            )
+        except Exception:
+            matched_codes = []
+
+        for code in matched_codes:
+            try:
+                model_html = _fetch_text(
+                    MIFIRM_MODEL_URL.format(codename=code),
+                    timeout=FAST_LOOKUP_TIMEOUT_SECONDS,
+                )
+                candidate_rows.extend(
+                    parse_mifirm_model_zip_links(model_html, max_per_region=max_per_region)
+                )
+            except Exception:
+                continue
+        candidate_rows = candidate_rows[:MAX_MIFIRM_DOWNLOAD_PAGES]
+
+    if not candidate_rows:
+        return []
+
+    def resolve_download_row(
+        row: Tuple[str, str, str, str],
+    ) -> Optional[RomLookupEntry]:
+        region, os_version, android_version, download_url = row
+        try:
+            download_html = _fetch_text(download_url, timeout=FAST_LOOKUP_TIMEOUT_SECONDS)
+        except Exception:
+            return None
+        zip_name = parse_mifirm_download_filename(download_html)
+        if not zip_name:
+            return None
+        parsed_meta = parse_rom_zip_metadata(zip_name)
+        final_version = os_version or (parsed_meta[0] if parsed_meta else "Unknown")
+        final_android = (
+            android_version
+            if android_version and android_version != "—"
+            else (parsed_meta[1] if parsed_meta else "—")
+        )
+        return RomLookupEntry(
+            region=region,
+            version=final_version,
+            android_ver=final_android,
+            filename=zip_name,
+            url=f"{ROM_MIRRORS[0]}/{final_version}/{zip_name}",
+            source="mifirm.net",
+        )
+
+    entries: List[RomLookupEntry] = []
+    worker_count = min(MAX_MIFIRM_WORKERS, len(candidate_rows))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+        for resolved in pool.map(resolve_download_row, candidate_rows):
+            if resolved is not None:
+                entries.append(resolved)
+    return entries
+
+
+def parse_mirom_ezbox_index(index_html: str, query: str, max_matches: int = 3) -> List[str]:
+    """Tìm mã máy khớp từ khóa trên trang danh mục mirom.ezbox.idv.tw/en/phone/."""
+    normalized_query = query.strip().lower()
+    query_tokens = [token for token in re.split(r"[\s/_-]+", normalized_query) if token]
+    if not query_tokens:
+        return []
+
+    exact_matches: List[str] = []
+    partial_matches: List[str] = []
+    seen = set()
+
+    for match in _MIROM_EZBOX_INDEX_RE.finditer(index_html):
+        codename = match.group(1).strip().lower()
+        if not codename or codename in seen:
+            continue
+        label_text = re.sub(r"<[^>]+>", " ", match.group(2))
+        searchable = f"{codename} {label_text}".lower()
+        if codename == normalized_query or codename == normalized_query.split("_")[0]:
+            seen.add(codename)
+            exact_matches.append(codename)
+        elif all(token in searchable for token in query_tokens):
+            seen.add(codename)
+            partial_matches.append(codename)
+    return (exact_matches + partial_matches)[:max_matches]
+
+
+def parse_mirom_ezbox_device_html(
+    page_html: str,
+    max_per_region: int = MAX_MIROM_EZBOX_PER_REGION,
+) -> List[RomLookupEntry]:
+    """Trích danh sách gói Recovery ROM đầy đủ (bỏ qua OTA incremental) từ trang mirom.ezbox.idv.tw."""
+    by_region: Dict[str, List[RomLookupEntry]] = {}
+    seen_filenames = set()
+
+    for match in _XIAOMIROM_ZIP_RE.finditer(page_html):
+        zip_name = match.group(1)
+        filename_key = zip_name.lower()
+        # Bỏ qua bản vá tăng dần (incremental) vì payload.bin không chứa đầy đủ phân vùng
+        if filename_key in seen_filenames or "-ota_incremental-" in filename_key:
+            continue
+        parsed_meta = parse_rom_zip_metadata(zip_name)
+        if not parsed_meta:
+            continue
+        seen_filenames.add(filename_key)
+        os_version, android_version = parsed_meta
+        region = _detect_region_from_version_or_name(os_version, zip_name)
+        entry = RomLookupEntry(
+            region=region,
+            version=os_version,
+            android_ver=android_version,
+            filename=zip_name,
+            url=f"{ROM_MIRRORS[0]}/{os_version}/{zip_name}",
+            source="mirom.ezbox.idv.tw",
+        )
+        by_region.setdefault(region, []).append(entry)
+
+    results: List[RomLookupEntry] = []
+    for region in sorted(
+        by_region.keys(),
+        key=lambda reg: (_REGION_ORDER.get(reg, _UNKNOWN_REGION_ORDER), reg),
+    ):
+        bucket = by_region[region]
+        bucket.sort(key=lambda entry: _version_sort_key(entry.version), reverse=True)
+        results.extend(bucket[:max_per_region])
+    return results
+
+
+def lookup_mirom_ezbox_roms(
+    query: str,
+    max_per_region: int = MAX_MIROM_EZBOX_PER_REGION,
+) -> List[RomLookupEntry]:
+    """Truy vấn mirom.ezbox.idv.tw (1 HTTP GET trực tiếp cho toàn bộ khu vực theo codename)."""
+    normalized_query = query.strip().lower()
+    if not normalized_query:
+        return []
+    base_codename = normalized_query.split("_")[0]
+
+    for candidate_code in dict.fromkeys([normalized_query, base_codename]):
+        if not re.fullmatch(r"[a-z0-9_]+", candidate_code):
+            continue
+        try:
+            page_html = _fetch_text(
+                MIROM_EZBOX_DEVICE_URL.format(codename=candidate_code),
+                timeout=FAST_LOOKUP_TIMEOUT_SECONDS,
+            )
+            entries = parse_mirom_ezbox_device_html(page_html, max_per_region=max_per_region)
+            if entries:
+                return entries
+        except Exception:
+            pass
+
+    # Dự phòng tìm codename theo tên thương mại trên trang danh mục /en/phone/
+    try:
+        index_html = _fetch_text(
+            MIROM_EZBOX_INDEX_URL, timeout=CATALOG_LOOKUP_TIMEOUT_SECONDS
+        )
+        matched_codes = parse_mirom_ezbox_index(index_html, normalized_query, max_matches=2)
+    except Exception:
+        return []
+
+    entries: List[RomLookupEntry] = []
+    for code in matched_codes:
+        try:
+            page_html = _fetch_text(
+                MIROM_EZBOX_DEVICE_URL.format(codename=code),
+                timeout=FAST_LOOKUP_TIMEOUT_SECONDS,
+            )
+            entries.extend(
+                parse_mirom_ezbox_device_html(page_html, max_per_region=max_per_region)
+            )
+        except Exception:
+            continue
+    return entries
+
+
 def lookup_xfu_roms(query: str) -> List[RomLookupEntry]:
-    """Nguồn dự phòng cuối cùng từ XiaomiFirmwareUpdater (miui-updates-tracker/data/latest.yml)."""
+    """Truy vấn danh sách bản dựng mới nhất từ XiaomiFirmwareUpdater (miui-updates-tracker/data/latest.yml)."""
     normalized_query = query.strip().lower()
     if not normalized_query:
         return []
@@ -542,13 +886,14 @@ def lookup_xfu_roms(query: str) -> List[RomLookupEntry]:
             parsed_meta = parse_rom_zip_metadata(zip_name)
             os_version, android_version = parsed_meta if parsed_meta else ("Unknown", "—")
 
-            region = "China"
+            region = _detect_region_from_version_or_name(os_version, zip_name)
             name_match = re.search(r"name:\s*(.+)", block)
             if name_match:
                 device_name = name_match.group(1).strip()
                 if any(
                     keyword in device_name.lower()
                     for keyword in (
+                        "china",
                         "eea",
                         "europe",
                         "global",
@@ -603,13 +948,20 @@ def merge_rom_lookup_entries(entries: List[RomLookupEntry]) -> List[RomLookupEnt
         filename = (raw_entry.filename or "").strip()
         if not filename:
             continue
+        source_name = (raw_entry.source or "").strip()
+        raw_sources = tuple(
+            dict.fromkeys(
+                s for s in (raw_entry.sources or ((source_name,) if source_name else ())) if s
+            )
+        )
         normalized_entry = RomLookupEntry(
             region=normalize_region_label(raw_entry.region),
             version=(raw_entry.version or "").strip() or "Unknown",
             android_ver=(raw_entry.android_ver or "").strip() or "—",
             filename=filename,
             url=(raw_entry.url or "").strip(),
-            source=(raw_entry.source or "").strip(),
+            source=source_name,
+            sources=raw_sources,
         )
         dedup_key = filename.lower()
         existing = deduplicated.get(dedup_key)
@@ -631,6 +983,11 @@ def merge_rom_lookup_entries(entries: List[RomLookupEntry]) -> List[RomLookupEnt
             winner.region = loser.region
         if not winner.source and loser.source:
             winner.source = loser.source
+        combined_sources = sorted(
+            set(winner.sources) | set(loser.sources),
+            key=lambda src: (-_SOURCE_PRIORITY.get(src, 0), src),
+        )
+        winner.sources = tuple(combined_sources)
         deduplicated[dedup_key] = winner
 
     merged = list(deduplicated.values())
@@ -645,23 +1002,27 @@ def merge_rom_lookup_entries(entries: List[RomLookupEntry]) -> List[RomLookupEnt
 
 
 def lookup_xiaomi_recovery_roms(query: str) -> List[RomLookupEntry]:
-    """Tra cứu song song hyperos.fans + xiaomirom.com và chỉ gọi XFU khi cả hai nguồn chính không có kết quả."""
+    """Tra cứu song song 5 nguồn ROM Xiaomi (hyperos.fans, xiaomirom.com, mifirm.net, mirom.ezbox.idv.tw, XFU)."""
     normalized_query = query.strip().lower()
     if not normalized_query:
         return []
 
+    providers = (
+        lookup_hyperos_fans_roms,
+        lookup_xiaomirom_roms,
+        lookup_mifirm_roms,
+        lookup_mirom_ezbox_roms,
+        lookup_xfu_roms,
+    )
     combined: List[RomLookupEntry] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        future_hyperos_fans = pool.submit(lookup_hyperos_fans_roms, normalized_query)
-        future_xiaomirom = pool.submit(lookup_xiaomirom_roms, normalized_query)
-        for future in (future_hyperos_fans, future_xiaomirom):
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=MAX_LOOKUP_PARALLEL_SOURCES
+    ) as pool:
+        futures = [pool.submit(provider, normalized_query) for provider in providers]
+        for future in futures:
             try:
                 combined.extend(future.result())
             except Exception:
                 pass
 
-    merged = merge_rom_lookup_entries(combined)
-    if merged:
-        return merged
-
-    return merge_rom_lookup_entries(lookup_xfu_roms(normalized_query))
+    return merge_rom_lookup_entries(combined)
