@@ -54,8 +54,8 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
-Maintainer: NhanMine05 <https://github.com/NhanMine05/xiaomi-recovery-to-fastboot>
-Homepage: https://github.com/NhanMine05/xiaomi-recovery-to-fastboot
+Maintainer: NhanMine05 <https://github.com/NhanMine05/all-in-one-xiaomi-tool>
+Homepage: https://github.com/NhanMine05/all-in-one-xiaomi-tool
 Depends: libxcb-cursor0, libxkbcommon-x11-0, libegl1, libgl1, libdbus-1-3, libfontconfig1, libglib2.0-0
 Recommends: android-sdk-platform-tools-common
 Suggests: adb, fastboot, scrcpy

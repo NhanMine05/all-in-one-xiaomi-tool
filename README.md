@@ -2,8 +2,8 @@
 
 # All In One Xiaomi Tool (AIO Xiaomi Tool)
 
-[![Test & Build (Windows + Linux)](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/actions/workflows/build-windows.yml/badge.svg)](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/actions/workflows/build-windows.yml)
-[![Latest Release](https://img.shields.io/github/v/release/NhanMine05/xiaomi-recovery-to-fastboot?label=Download)](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest)
+[![Test & Build (Windows + Linux)](https://github.com/NhanMine05/all-in-one-xiaomi-tool/actions/workflows/build-windows.yml/badge.svg)](https://github.com/NhanMine05/all-in-one-xiaomi-tool/actions/workflows/build-windows.yml)
+[![Latest Release](https://img.shields.io/github/v/release/NhanMine05/all-in-one-xiaomi-tool?label=Download)](https://github.com/NhanMine05/all-in-one-xiaomi-tool/releases/latest)
 
 **Hướng dẫn chuyển đổi và flash ROM Xiaomi / Redmi / POCO (Windows & Linux)**  
 **Windows & Linux Guide to Converting & Flashing Xiaomi / Redmi / POCO ROMs**
@@ -41,7 +41,7 @@ Công cụ đa nền tảng (**Windows 10/11 & Linux x64**) giúp chuyển đổ
 <a id="vi-yeu-cau"></a>
 ## Tải về & Yêu cầu
 
-- **Tải ứng dụng tại [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
+- **Tải ứng dụng tại [GitHub Releases](https://github.com/NhanMine05/all-in-one-xiaomi-tool/releases/latest):**
   - **Windows 10/11 (x64):** `AIOXiaomiTool.exe`
   - **Linux CachyOS / Arch (x64):** `AIOXiaomiTool-linux-x64.tar.gz` *(hoặc cài native bằng `packaging/linux/PKGBUILD`)*
   - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.2_amd64.deb`
@@ -132,8 +132,8 @@ output/
   ```
 - **CachyOS / Arch Linux (cài native qua `PKGBUILD`):**
   ```bash
-  git clone https://github.com/NhanMine05/xiaomi-recovery-to-fastboot.git
-  cd xiaomi-recovery-to-fastboot/packaging/linux
+  git clone https://github.com/NhanMine05/all-in-one-xiaomi-tool.git
+  cd all-in-one-xiaomi-tool/packaging/linux
   makepkg -si
   ```
 - **Ubuntu / Debian / Linux Mint (gói `.deb`):**
@@ -166,7 +166,7 @@ A cross-platform (**Windows 10/11 & Linux x64**) desktop workstation for convert
 <a id="en-requirements"></a>
 ## Download & Requirements
 
-- **Download from [GitHub Releases](https://github.com/NhanMine05/xiaomi-recovery-to-fastboot/releases/latest):**
+- **Download from [GitHub Releases](https://github.com/NhanMine05/all-in-one-xiaomi-tool/releases/latest):**
   - **Windows 10/11 (x64):** `AIOXiaomiTool.exe`
   - **Linux CachyOS / Arch (x64):** `AIOXiaomiTool-linux-x64.tar.gz` *(or native `packaging/linux/PKGBUILD`)*
   - **Linux Ubuntu / Debian / Mint (amd64):** `xiaomi-recovery-to-fastboot-studio_1.5.2_amd64.deb`
@@ -257,8 +257,8 @@ output/
   ```
 - **CachyOS / Arch Linux (native `PKGBUILD`):**
   ```bash
-  git clone https://github.com/NhanMine05/xiaomi-recovery-to-fastboot.git
-  cd xiaomi-recovery-to-fastboot/packaging/linux
+  git clone https://github.com/NhanMine05/all-in-one-xiaomi-tool.git
+  cd all-in-one-xiaomi-tool/packaging/linux
   makepkg -si
   ```
 - **Ubuntu / Debian / Linux Mint (`.deb`):**
@@ -284,8 +284,8 @@ output/
 Requires **Windows 10/11 or Linux x64** and **Python 3.11+**:
 
 ```powershell
-git clone https://github.com/NhanMine05/xiaomi-recovery-to-fastboot.git
-cd xiaomi-recovery-to-fastboot
+git clone https://github.com/NhanMine05/all-in-one-xiaomi-tool.git
+cd all-in-one-xiaomi-tool
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1   # Linux: source .venv/bin/activate
 pip install -r requirements.txt
