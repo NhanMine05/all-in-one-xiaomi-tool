@@ -1,4 +1,4 @@
-"""End-to-end Recovery-to-Fastboot conversion pipeline (Hybrid fastbootd & MiFlash super.img)."""
+"""Quy trình chuyển đổi Recovery ROM sang Fastboot ROM (Hybrid fastbootd và MiFlash super.img)."""
 
 from __future__ import annotations
 
@@ -35,15 +35,26 @@ from core.vendor_boot_patcher import patch_vendor_boot_image
 PROGRESS_PCT_RE = re.compile(r"(\d{1,3})\s*%")
 MACHINE_PROGRESS_RE = re.compile(r"^([A-Za-z0-9_.\-]+):(\d{1,3})$")
 
+DUMPER_HELP_TIMEOUT_SECONDS = 5
+TERMINATE_WAIT_SECONDS = 1.5
+TASKKILL_TIMEOUT_SECONDS = 4
+SUBPROCESS_READ_CHUNK_BYTES = 4096
+SUBPROCESS_FALLBACK_CHUNK_BYTES = 1024
+EXTRACT_START_PCT = 8
+MIFLASH_EXTRACT_END_PCT = 62
+HYBRID_EXTRACT_END_PCT = 76
+ARCHIVE_START_PCT = 88
+ARCHIVE_PROGRESS_WEIGHT = 0.12
 
-def supports_machine_readable_output(pd_exe: Path) -> bool:
-    """Return True if payload-dumper-go supports -m / -machine-readable output."""
+
+def supports_machine_readable_output(dumper_exe: Path) -> bool:
+    """Kiểm tra payload-dumper-go có hỗ trợ cờ -m / -machine-readable hay không."""
     try:
         proc = subprocess.run(
-            [str(pd_exe), "-h"],
+            [str(dumper_exe), "-h"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            timeout=5,
+            timeout=DUMPER_HELP_TIMEOUT_SECONDS,
             creationflags=get_subprocess_creation_flags(),
         )
         help_text = (proc.stdout or b"").decode("utf-8", errors="replace")
@@ -200,12 +211,12 @@ def build_lpmake_args(
 
 
 def terminate_process_tree(proc: Optional[subprocess.Popen]) -> None:
-    """Safely terminate a child subprocess and its descendants on Windows."""
+    """Kết thúc an toàn tiến trình con cùng toàn bộ tiến trình cháu (dùng taskkill /T trên Windows)."""
     if proc is None or proc.poll() is not None:
         return
     try:
         proc.terminate()
-        proc.wait(timeout=1.5)
+        proc.wait(timeout=TERMINATE_WAIT_SECONDS)
         return
     except Exception:
         pass
@@ -216,7 +227,7 @@ def terminate_process_tree(proc: Optional[subprocess.Popen]) -> None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=get_subprocess_creation_flags(),
-                timeout=4,
+                timeout=TASKKILL_TIMEOUT_SECONDS,
             )
         else:
             proc.kill()
@@ -279,7 +290,11 @@ class ConversionWorker(QThread):
                 if self._cancel_event.is_set():
                     terminate_process_tree(proc)
                     raise ConversionCancelled("Conversion cancelled by user.")
-                chunk = proc.stdout.read1(4096) if hasattr(proc.stdout, "read1") else proc.stdout.read(1024)
+                chunk = (
+                    proc.stdout.read1(SUBPROCESS_READ_CHUNK_BYTES)
+                    if hasattr(proc.stdout, "read1")
+                    else proc.stdout.read(SUBPROCESS_FALLBACK_CHUNK_BYTES)
+                )
                 if not chunk:
                     if proc.poll() is not None:
                         break
@@ -309,64 +324,93 @@ class ConversionWorker(QThread):
             self.conversion_failed.emit(str(exc))
 
     def _execute_pipeline(self) -> None:
-        cfg = self.config
-        rom = cfg.rom_info
+        """Điều phối 4 giai đoạn chuyển đổi: tiền kiểm -> giải nén payload -> dựng super/script -> đóng gói."""
+        dumper_exe, platform_tools_dir, lpmake_exe, selected_infos = self._validate_preflight()
 
-        # Stage 0: Pre-flight validation
+        selected_physical = [info.name for info in selected_infos if not info.is_logical]
+        selected_logical = [info.name for info in selected_infos if info.is_logical]
+
+        output_dir = Path(self.config.output_dir)
+        images_dir = output_dir / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+
+        extract_end_pct = (
+            MIFLASH_EXTRACT_END_PCT
+            if self.config.mode == ConversionMode.MIFLASH_SUPER
+            else HYBRID_EXTRACT_END_PCT
+        )
+        self._extract_partitions(dumper_exe, images_dir, selected_infos, extract_end_pct)
+        self._build_post_extract_artifacts(
+            output_dir=output_dir,
+            images_dir=images_dir,
+            lpmake_exe=lpmake_exe,
+            selected_physical=selected_physical,
+            selected_logical=selected_logical,
+            extract_end_pct=extract_end_pct,
+        )
+        archive_path_str = self._package_output(platform_tools_dir, output_dir)
+
+        self.progress_changed.emit(100, "Conversion complete.")
+        self.conversion_finished.emit(str(output_dir), archive_path_str)
+
+    def _validate_preflight(self) -> Tuple[Path, Path, Optional[Path], list]:
+        """Giai đoạn 0: Kiểm tra công cụ bắt buộc, lọc skip_modem/skip_boot, ngân sách super và dung lượng ổ đĩa."""
+        config = self.config
+        rom = config.rom_info
+
         self.stage_changed.emit(0, "Pre-flight checks")
         self.progress_changed.emit(2, "Validating tools, partitions, and disk space...")
 
-        pd_exe, _ = self.tool_manager.resolve_payload_dumper()
-        if not pd_exe:
+        dumper_exe, _ = self.tool_manager.resolve_payload_dumper()
+        if not dumper_exe:
             raise ConversionError(
                 "payload-dumper-go.exe is missing. Download it from the Tools tab first."
             )
 
-        pt_dir, _, pt_missing = self.tool_manager.resolve_platform_tools_dir()
-        if not pt_dir or pt_missing:
+        platform_tools_dir, _, missing_platform_files = self.tool_manager.resolve_platform_tools_dir()
+        if not platform_tools_dir or missing_platform_files:
             raise ConversionError(
                 "Android Platform-Tools is missing or incomplete. Download it in the Tools tab."
             )
 
         lpmake_exe: Optional[Path] = None
-        if cfg.mode == ConversionMode.MIFLASH_SUPER:
+        if config.mode == ConversionMode.MIFLASH_SUPER:
             lpmake_exe, _ = self.tool_manager.resolve_lpmake()
             if not lpmake_exe:
                 raise ConversionError(
                     "lpmake.exe is required for MiFlash super.img mode. "
                     "Download or configure lpmake.exe in the Tools tab."
                 )
-            if not cfg.super_config:
+            if not config.super_config:
                 raise ConversionError(
                     "Super partition size is required for MiFlash super.img (lpmake) mode."
                 )
-            if cfg.super_config.super_size_raw is not None:
+            if config.super_config.super_size_raw is not None:
                 try:
-                    parsed_super = parse_strict_super_size(cfg.super_config.super_size_raw)
+                    parsed_super = parse_strict_super_size(config.super_config.super_size_raw)
                 except ValueError as exc:
                     raise ConversionError(f"Invalid super partition size: {exc}") from exc
-                cfg.super_config.super_size_bytes = parsed_super
-            if cfg.super_config.super_size_bytes <= 0:
+                config.super_config.super_size_bytes = parsed_super
+            if config.super_config.super_size_bytes <= 0:
                 raise ConversionError(
                     "Super partition size must be a positive integer in bytes or 0x hex."
                 )
 
-        selected_set = set(cfg.selected_partitions)
-        selected_infos = [p for p in rom.partitions if p.name in selected_set]
+        selected_names = set(config.selected_partitions)
+        selected_infos = [part for part in rom.partitions if part.name in selected_names]
 
-        # Enforce skip_modem / skip_boot defensively in core pipeline so skipped partitions
-        # are never extracted and never emitted into generated flash scripts.
-        if cfg.skip_modem:
-            skipped_modem = [p.name for p in selected_infos if is_modem_partition(p.name)]
-            selected_infos = [p for p in selected_infos if not is_modem_partition(p.name)]
+        # Áp lại lọc skip_modem / skip_boot ngay trong core để chắc chắn không bao giờ trích xuất hay ghi vào script
+        if config.skip_modem:
+            skipped_modem = [part.name for part in selected_infos if is_modem_partition(part.name)]
+            selected_infos = [part for part in selected_infos if not is_modem_partition(part.name)]
             if skipped_modem:
                 self.log_message.emit(
                     "INFO",
                     f"Skipping modem/modemfirmware partitions by option: {', '.join(skipped_modem)}",
                 )
-        if cfg.skip_boot:
-            skipped_boot = [p.name for p in selected_infos if is_boot_partition(p.name)]
-            selected_infos = [p for p in selected_infos if not is_boot_partition(p.name)]
+        if config.skip_boot:
+            skipped_boot = [part.name for part in selected_infos if is_boot_partition(part.name)]
+            selected_infos = [part for part in selected_infos if not is_boot_partition(part.name)]
             if skipped_boot:
                 self.log_message.emit(
                     "INFO",
@@ -376,84 +420,91 @@ class ConversionWorker(QThread):
         if not selected_infos:
             raise ConversionError("No partitions selected for conversion.")
 
-        selected_physical = [p.name for p in selected_infos if not p.is_logical]
-        selected_logical = [p.name for p in selected_infos if p.is_logical]
-
-        # Pre-flight super budget check using ROM metadata sizes before extracting gigabytes
-        if cfg.mode == ConversionMode.MIFLASH_SUPER and cfg.super_config:
-            pre_logical = [(p.name, p.size_bytes) for p in selected_infos if p.is_logical]
-            aligned_est, grp_sz = validate_super_partition_budget(pre_logical, cfg.super_config)
+        # Ước lượng ngân sách super từ metadata trước khi giải nén nhiều GB để phát hiện tràn sớm
+        if config.mode == ConversionMode.MIFLASH_SUPER and config.super_config:
+            estimated_logical = [(part.name, part.size_bytes) for part in selected_infos if part.is_logical]
+            aligned_estimate, group_size = validate_super_partition_budget(
+                estimated_logical, config.super_config
+            )
             self.log_message.emit(
                 "OK",
-                f"Super pre-flight budget OK: {format_bytes(aligned_est)} / {format_bytes(grp_sz)} "
-                f"(group: {cfg.super_config.group_name})",
+                f"Super pre-flight budget OK: {format_bytes(aligned_estimate)} / {format_bytes(group_size)} "
+                f"(group: {config.super_config.group_name})",
             )
 
-        # Disk space pre-check
-        if not cfg.skip_disk_check:
-            req_bytes = estimate_required_disk_bytes(
-                rom.zip_size_bytes, cfg.mode, cfg.archive_format
+        if not config.skip_disk_check:
+            required_bytes = estimate_required_disk_bytes(
+                rom.zip_size_bytes, config.mode, config.archive_format
             )
-            enough, free_bytes, _ = check_disk_space(cfg.output_dir, req_bytes)
-            if not enough:
+            has_enough_space, free_bytes, _ = check_disk_space(config.output_dir, required_bytes)
+            if not has_enough_space:
                 raise LowDiskSpaceError(
                     f"Insufficient disk space on destination drive. "
-                    f"Estimated required: {format_bytes(req_bytes)}, available: {format_bytes(free_bytes)}."
+                    f"Estimated required: {format_bytes(required_bytes)}, available: {format_bytes(free_bytes)}."
                 )
             self.log_message.emit(
                 "OK",
-                f"Disk space OK: {format_bytes(free_bytes)} free (estimated required: {format_bytes(req_bytes)}).",
+                f"Disk space OK: {format_bytes(free_bytes)} free (estimated required: {format_bytes(required_bytes)}).",
             )
 
-        # Prepare output directories
-        output_dir = Path(cfg.output_dir)
-        images_dir = output_dir / "images"
-        images_dir.mkdir(parents=True, exist_ok=True)
+        return dumper_exe, platform_tools_dir, lpmake_exe, selected_infos
 
-        # Stage 1: Extract payload.bin partitions
+    def _extract_partitions(
+        self,
+        dumper_exe: Path,
+        images_dir: Path,
+        selected_infos: list,
+        extract_end_pct: int,
+    ) -> None:
+        """Giai đoạn 1: Chạy payload-dumper-go trích xuất phân vùng và xác nhận đầy đủ file .img đầu ra."""
+        config = self.config
+        rom = config.rom_info
+
         self.stage_changed.emit(1, "Extracting partitions")
-        self.progress_changed.emit(8, f"Extracting {len(selected_infos)} partitions from payload.bin...")
+        self.progress_changed.emit(
+            EXTRACT_START_PCT,
+            f"Extracting {len(selected_infos)} partitions from payload.bin...",
+        )
 
-        all_names = [p.name for p in rom.partitions]
-        use_machine_output = supports_machine_readable_output(pd_exe)
-        cmd = [
-            str(pd_exe),
+        all_partition_names = [part.name for part in rom.partitions]
+        use_machine_output = supports_machine_readable_output(dumper_exe)
+        command = [
+            str(dumper_exe),
             "-c",
-            str(max(1, cfg.concurrency)),
+            str(max(1, config.concurrency)),
             "-o",
             str(images_dir),
         ]
         if use_machine_output:
-            cmd.append("-m")
-        if len(selected_infos) < len(all_names):
-            cmd.extend(["-p", ",".join(p.name for p in selected_infos)])
-        cmd.append(str(rom.zip_path))
+            command.append("-m")
+        if len(selected_infos) < len(all_partition_names):
+            command.extend(["-p", ",".join(part.name for part in selected_infos)])
+        command.append(str(rom.zip_path))
 
         completed_parts = 0
         total_parts = max(1, len(selected_infos))
-        extract_end_pct = 62 if cfg.mode == ConversionMode.MIFLASH_SUPER else 76
         part_progress: dict[str, int] = {}
         logged_started: set[str] = set()
         logged_done: set[str] = set()
-        selected_name_set = {p.name for p in selected_infos}
+        selected_name_set = {part.name for part in selected_infos}
 
-        def _update_overall_progress(active_label: str) -> None:
+        def update_overall_progress(active_label: str) -> None:
             if part_progress:
-                overall = sum(part_progress.values()) / (total_parts * 100.0)
+                overall_ratio = sum(part_progress.values()) / (total_parts * 100.0)
             else:
-                existing_imgs = sum(
-                    1 for p in selected_infos if (images_dir / f"{p.name}.img").is_file()
+                existing_images = sum(
+                    1 for part in selected_infos if (images_dir / f"{part.name}.img").is_file()
                 )
-                overall = existing_imgs / total_parts
-            pct = 8 + int(min(1.0, overall) * (extract_end_pct - 8))
-            self.progress_changed.emit(pct, active_label)
+                overall_ratio = existing_images / total_parts
+            percent = EXTRACT_START_PCT + int(min(1.0, overall_ratio) * (extract_end_pct - EXTRACT_START_PCT))
+            self.progress_changed.emit(percent, active_label)
 
-        def _on_extract_line(line: str) -> None:
+        def on_extract_line(line: str) -> None:
             nonlocal completed_parts
-            m_machine = MACHINE_PROGRESS_RE.match(line.strip())
-            if m_machine and m_machine.group(1) in selected_name_set:
-                part_name = m_machine.group(1)
-                part_pct = min(100, int(m_machine.group(2)))
+            machine_match = MACHINE_PROGRESS_RE.match(line.strip())
+            if machine_match and machine_match.group(1) in selected_name_set:
+                part_name = machine_match.group(1)
+                part_pct = min(100, int(machine_match.group(2)))
                 prev_pct = part_progress.get(part_name, -1)
                 part_progress[part_name] = max(prev_pct, part_pct)
 
@@ -464,71 +515,78 @@ class ConversionWorker(QThread):
                         "OK",
                         f"Extracted {part_name}.img ({completed_parts}/{total_parts})",
                     )
-                    _update_overall_progress(
-                        f"Extracted {completed_parts}/{total_parts} partitions"
-                    )
+                    update_overall_progress(f"Extracted {completed_parts}/{total_parts} partitions")
                 elif part_name not in logged_started:
                     logged_started.add(part_name)
                     self.log_message.emit("INFO", f"Extracting {part_name}.img...")
-                    _update_overall_progress(
-                        f"Extracting {part_name} ({completed_parts}/{total_parts})..."
-                    )
+                    update_overall_progress(f"Extracting {part_name} ({completed_parts}/{total_parts})...")
                 elif part_pct != prev_pct:
-                    _update_overall_progress(
+                    update_overall_progress(
                         f"Extracting {part_name} ({part_pct}% · {completed_parts}/{total_parts})..."
                     )
                 return
 
             self.log_message.emit("INFO", line)
-            low = line.lower()
-            if "done" in low or "verified" in low or "extracted" in low:
+            line_lower = line.lower()
+            if "done" in line_lower or "verified" in line_lower or "extracted" in line_lower:
                 completed_parts = min(total_parts, completed_parts + 1)
                 ratio = completed_parts / total_parts
-                pct = 8 + int(ratio * (extract_end_pct - 8))
-                self.progress_changed.emit(
-                    pct, f"Extracted {completed_parts}/{total_parts} partitions"
-                )
+                percent = EXTRACT_START_PCT + int(ratio * (extract_end_pct - EXTRACT_START_PCT))
+                self.progress_changed.emit(percent, f"Extracted {completed_parts}/{total_parts} partitions")
             else:
-                m = PROGRESS_PCT_RE.search(line)
-                if m:
-                    inner = min(100, int(m.group(1)))
-                    existing_imgs = sum(
-                        1 for p in selected_infos if (images_dir / f"{p.name}.img").is_file()
+                pct_match = PROGRESS_PCT_RE.search(line)
+                if pct_match:
+                    inner_pct = min(100, int(pct_match.group(1)))
+                    existing_images = sum(
+                        1 for part in selected_infos if (images_dir / f"{part.name}.img").is_file()
                     )
-                    ratio = max(existing_imgs / total_parts, inner / (total_parts * 100.0))
-                    pct = 8 + int(min(1.0, ratio) * (extract_end_pct - 8))
+                    ratio = max(existing_images / total_parts, inner_pct / (total_parts * 100.0))
+                    percent = EXTRACT_START_PCT + int(min(1.0, ratio) * (extract_end_pct - EXTRACT_START_PCT))
                     self.progress_changed.emit(
-                        pct, f"Extracting partitions ({existing_imgs}/{total_parts})..."
+                        percent,
+                        f"Extracting partitions ({existing_images}/{total_parts})...",
                     )
 
-        rc = self._run_subprocess(cmd, on_line=_on_extract_line)
-        if rc != 0:
-            raise ConversionError(f"payload-dumper-go extraction failed with exit code {rc}.")
+        exit_code = self._run_subprocess(command, on_line=on_extract_line)
+        if exit_code != 0:
+            raise ConversionError(f"payload-dumper-go extraction failed with exit code {exit_code}.")
 
-        # Verify extracted images exist
-        missing_imgs = [
-            p.name for p in selected_infos if not (images_dir / f"{p.name}.img").is_file()
+        missing_images = [
+            part.name for part in selected_infos if not (images_dir / f"{part.name}.img").is_file()
         ]
-        if missing_imgs:
+        if missing_images:
             raise ConversionError(
-                f"Extraction finished but expected image files were not found: {', '.join(missing_imgs[:8])}"
+                f"Extraction finished but expected image files were not found: {', '.join(missing_images[:8])}"
             )
         self.log_message.emit("OK", f"Extracted all {len(selected_infos)} partition images into {images_dir}")
 
-        # Stage 2: Patch vendor_boot (if requested), build super.img (if MiFlash mode), and generate scripts
+    def _build_post_extract_artifacts(
+        self,
+        output_dir: Path,
+        images_dir: Path,
+        lpmake_exe: Optional[Path],
+        selected_physical: List[str],
+        selected_logical: List[str],
+        extract_end_pct: int,
+    ) -> None:
+        """Giai đoạn 2: Vá vendor_boot (nếu bật), đóng gói super.img (MiFlash) và sinh bộ script flash an toàn."""
+        config = self.config
+        rom = config.rom_info
+
         self.stage_changed.emit(2, "Building super.img & flash scripts")
         self.progress_changed.emit(extract_end_pct + 2, "Preparing output structure...")
 
-        if cfg.patch_vendor_boot_avb:
-            vb_img = images_dir / "vendor_boot.img"
-            if vb_img.is_file():
+        if config.patch_vendor_boot_avb:
+            vendor_boot_img = images_dir / "vendor_boot.img"
+            if vendor_boot_img.is_file():
                 self.progress_changed.emit(
-                    extract_end_pct + 3, "Patching vendor_boot.img to disable AVB in fstab..."
+                    extract_end_pct + 3,
+                    "Patching vendor_boot.img to disable AVB in fstab...",
                 )
                 patch_vendor_boot_image(
-                    vb_img,
-                    vb_img,
-                    log_cb=lambda lvl, msg: self.log_message.emit(lvl, msg),
+                    vendor_boot_img,
+                    vendor_boot_img,
+                    log_cb=lambda level, message: self.log_message.emit(level, message),
                 )
             else:
                 self.log_message.emit(
@@ -536,40 +594,40 @@ class ConversionWorker(QThread):
                     "Patch vendor_boot AVB enabled, but images/vendor_boot.img was not selected or found.",
                 )
 
-        if cfg.mode == ConversionMode.MIFLASH_SUPER:
-            assert lpmake_exe is not None and cfg.super_config is not None
+        if config.mode == ConversionMode.MIFLASH_SUPER:
+            assert lpmake_exe is not None and config.super_config is not None
             ordered_logical = order_logical_partitions(selected_logical)
             logical_images: List[Tuple[str, Path, int]] = []
             for name in ordered_logical:
-                img_path = images_dir / f"{name}.img"
-                logical_images.append((name, img_path, img_path.stat().st_size))
+                image_path = images_dir / f"{name}.img"
+                logical_images.append((name, image_path, image_path.stat().st_size))
 
-            # Exact on-disk size pre-flight validation before invoking lpmake
-            aligned_exact, grp_sz = validate_super_partition_budget(
-                [(n, sz) for n, _, sz in logical_images],
-                cfg.super_config,
+            # Kiểm tra lại ngân sách super trên dung lượng tệp thực tế sau giải nén trước khi gọi lpmake
+            aligned_exact, group_size = validate_super_partition_budget(
+                [(name, size) for name, _, size in logical_images],
+                config.super_config,
             )
             self.log_message.emit(
                 "INFO",
-                f"Exact logical images size: {format_bytes(aligned_exact)} / {format_bytes(grp_sz)}. "
+                f"Exact logical images size: {format_bytes(aligned_exact)} / {format_bytes(group_size)}. "
                 f"Building sparse images/super.img with lpmake...",
             )
             self.progress_changed.emit(68, "Repacking logical partitions into sparse super.img...")
 
             super_img_path = images_dir / "super.img"
-            lpmake_cmd = build_lpmake_args(
+            lpmake_command = build_lpmake_args(
                 lpmake_exe=lpmake_exe,
                 logical_images=logical_images,
                 super_output_path=super_img_path,
-                super_config=cfg.super_config,
+                super_config=config.super_config,
             )
-            rc_lp = self._run_subprocess(
-                lpmake_cmd,
-                on_line=lambda ln: self.log_message.emit("INFO", ln),
+            lpmake_exit_code = self._run_subprocess(
+                lpmake_command,
+                on_line=lambda line: self.log_message.emit("INFO", line),
             )
-            if rc_lp != 0 or not super_img_path.is_file():
+            if lpmake_exit_code != 0 or not super_img_path.is_file():
                 raise ConversionError(
-                    f"lpmake failed to build super.img (exit code {rc_lp}). Check logs above."
+                    f"lpmake failed to build super.img (exit code {lpmake_exit_code}). Check logs above."
                 )
 
             self.log_message.emit(
@@ -577,9 +635,9 @@ class ConversionWorker(QThread):
                 f"Generated sparse super.img ({format_bytes(super_img_path.stat().st_size)})",
             )
 
-            if cfg.super_config.cleanup_logical_images:
-                for _, img_path, _ in logical_images:
-                    img_path.unlink(missing_ok=True)
+            if config.super_config.cleanup_logical_images:
+                for _, image_path, _ in logical_images:
+                    image_path.unlink(missing_ok=True)
                 self.log_message.emit(
                     "INFO",
                     f"Cleaned up {len(logical_images)} intermediate logical .img files.",
@@ -591,7 +649,7 @@ class ConversionWorker(QThread):
             output_dir=output_dir,
             codename=rom.codename,
             allowed_codenames=rom.allowed_codenames,
-            mode=cfg.mode,
+            mode=config.mode,
             physical_partitions=selected_physical,
             logical_partitions=selected_logical,
             rom_version=rom.miui_or_hyperos_version,
@@ -603,31 +661,33 @@ class ConversionWorker(QThread):
             f"(no bootloader relock script).",
         )
 
-        # Stage 3: Bundle platform-tools & optional archive
+    def _package_output(self, platform_tools_dir: Path, output_dir: Path) -> str:
+        """Giai đoạn 3: Đính kèm platform-tools và nén gói ROM nếu người dùng chọn xuất .zip / .tgz."""
+        config = self.config
         self.stage_changed.emit(3, "Packaging output")
         self.progress_changed.emit(85, "Bundling platform-tools (fastboot.exe & DLLs)...")
         bundle_platform_tools(
-            pt_dir,
+            platform_tools_dir,
             output_dir,
-            log_cb=lambda lvl, msg: self.log_message.emit(lvl, msg),
+            log_cb=lambda level, message: self.log_message.emit(level, message),
         )
 
         archive_path_str = ""
-        if cfg.archive_format != ArchiveFormat.NONE:
+        if config.archive_format != ArchiveFormat.NONE:
             self.progress_changed.emit(
-                88, f"Compressing Fastboot ROM to .{cfg.archive_format.value}..."
+                ARCHIVE_START_PCT,
+                f"Compressing Fastboot ROM to .{config.archive_format.value}...",
             )
             archive_path = archive_output_folder(
                 output_dir,
-                cfg.archive_format,
-                progress_cb=lambda p, detail: self.progress_changed.emit(
-                    88 + int(p * 0.12), detail
+                config.archive_format,
+                progress_cb=lambda pct, detail: self.progress_changed.emit(
+                    ARCHIVE_START_PCT + int(pct * ARCHIVE_PROGRESS_WEIGHT),
+                    detail,
                 ),
-                log_cb=lambda lvl, msg: self.log_message.emit(lvl, msg),
+                log_cb=lambda level, message: self.log_message.emit(level, message),
                 cancel_event=self._cancel_event,
             )
             if archive_path:
                 archive_path_str = str(archive_path)
-
-        self.progress_changed.emit(100, "Conversion complete.")
-        self.conversion_finished.emit(str(output_dir), archive_path_str)
+        return archive_path_str

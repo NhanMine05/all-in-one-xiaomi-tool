@@ -182,38 +182,38 @@ def order_logical_partitions(names: Iterable[str]) -> List[str]:
     return known + other
 
 
-def _format_flash_command(partition_name: str, image_filename: str) -> str:
-    return f'"%FASTBOOT%" flash {partition_name} "%IMAGES_DIR%\\{image_filename}"'
-
-
-def _append_recoverable_step(
-    lines: List[str],
-    step_id: int,
-    step_label: str,
-    command: str,
-) -> None:
-    """Emit a fastboot step that interactively asks Skip / Retry / Abort on failure."""
-    label = f"step_{step_id}"
-    lines.extend(
-        [
-            f":{label}",
-            command,
-            "if errorlevel 1 (",
-            f'    call :ask_on_error "{step_label}"',
-            '    if /i "!ERR_ACTION!"=="RETRY" goto :' + label,
-            '    if /i "!ERR_ACTION!"=="ABORT" goto :error',
-            ")",
-        ]
-    )
+def _normalize_codename_list(codename: str, allowed_codenames: Sequence[str]) -> List[str]:
+    """Gom và làm sạch danh sách codename cho phép, đặt codename chính lên đầu."""
+    codenames = [code.strip() for code in allowed_codenames if code and code.strip()]
+    clean_primary = codename.strip() if codename else ""
+    if clean_primary and clean_primary not in codenames:
+        codenames.insert(0, clean_primary)
+    return codenames
 
 
 def _assert_no_lock_commands(script_text: str) -> None:
+    """Chốt kiểm tra bất biến: đảm bảo script sinh ra không bao giờ chứa lệnh khóa bootloader."""
     lower = script_text.lower()
     for forbidden in FORBIDDEN_LOCK_PATTERNS:
         if forbidden in lower:
             raise AssertionError(
                 f"Safety violation: forbidden bootloader lock command '{forbidden}' detected."
             )
+
+
+def _append_linux_physical_steps(lines: List[str], ordered_physical: Sequence[str]) -> None:
+    """Ghi các lệnh flash phân vùng vật lý chuẩn A/B (_ab) cho script Linux .sh (dùng chung cho Hybrid & MiFlash)."""
+    if any(part.lower() == "boot" for part in ordered_physical):
+        lines.append('run_step "erase boot_ab" "$FASTBOOT" erase boot_ab')
+    for part in ordered_physical:
+        part_lower = part.strip().lower()
+        if part_lower in DATA_WIPE_PARTITIONS or part_lower in SKIP_AUTO_FLASH_PARTITIONS:
+            continue
+        target = ab_target_name(part)
+        if part_lower == "imagefv":
+            lines.append('run_step "erase imagefv_ab" "$FASTBOOT" erase imagefv_ab')
+        lines.append(f'echo "      Flashing {target}..."')
+        lines.append(f'run_step "{target}" "$FASTBOOT" flash "{target}" "$IMAGES_DIR/{part}.img"')
 
 
 def generate_flash_script(
@@ -225,11 +225,8 @@ def generate_flash_script(
     wipe_data: bool,
     rom_version: str = "",
 ) -> str:
-    """Build a complete, safe Windows .bat script for Hybrid (fastbootd) or MiFlash (super.img)."""
-    codenames = [c.strip() for c in allowed_codenames if c and c.strip()]
-    if codename and codename.strip() and codename.strip() not in codenames:
-        codenames.insert(0, codename.strip())
-    primary_codename = codenames[0] if codenames else "unknown"
+    """Tạo script Windows .bat an toàn cho Hybrid (fastbootd) hoặc MiFlash (super.img), tuyệt đối không khóa bootloader."""
+    codenames = _normalize_codename_list(codename, allowed_codenames)
 
     early_physical, late_physical = split_physical_partitions(physical_partitions)
     ordered_logical = order_logical_partitions(logical_partitions)
@@ -355,10 +352,8 @@ def generate_linux_flash_script(
     wipe_data: bool,
     rom_version: str = "",
 ) -> str:
-    """Build a complete, safe Linux bash .sh script for Hybrid (fastbootd) or MiFlash (super.img)."""
-    codenames = [c.strip() for c in allowed_codenames if c and c.strip()]
-    if codename and codename.strip() and codename.strip() not in codenames:
-        codenames.insert(0, codename.strip())
+    """Tạo script Linux bash .sh an toàn cho Hybrid (fastbootd) hoặc MiFlash (super.img)."""
+    codenames = _normalize_codename_list(codename, allowed_codenames)
     primary_codename = codenames[0] if codenames else "unknown"
 
     early_physical, late_physical = split_physical_partitions(physical_partitions)
@@ -464,19 +459,7 @@ def generate_linux_flash_script(
 
     if mode == ConversionMode.HYBRID_FASTBOOTD:
         lines.append('echo "[2/4] Phase 1 (Bootloader): Flashing physical partitions to both slots (_ab)..."')
-        if any(p.lower() == "boot" for p in ordered_physical):
-            lines.append('run_step "erase boot_ab" "$FASTBOOT" erase boot_ab')
-        for part in ordered_physical:
-            low = part.strip().lower()
-            if low in DATA_WIPE_PARTITIONS or low in SKIP_AUTO_FLASH_PARTITIONS:
-                continue
-            target = ab_target_name(part)
-            if low == "imagefv":
-                lines.append('run_step "erase imagefv_ab" "$FASTBOOT" erase imagefv_ab')
-            lines.append(f'echo "      Flashing {target}..."')
-            lines.append(
-                f'run_step "{target}" "$FASTBOOT" flash "{target}" "$IMAGES_DIR/{part}.img"'
-            )
+        _append_linux_physical_steps(lines, ordered_physical)
         lines.extend(
             [
                 "",
@@ -494,19 +477,7 @@ def generate_linux_flash_script(
                 )
     else:
         lines.append('echo "[2/4] Bootloader: Flashing physical partitions to both slots (_ab)..."')
-        if any(p.lower() == "boot" for p in ordered_physical):
-            lines.append('run_step "erase boot_ab" "$FASTBOOT" erase boot_ab')
-        for part in ordered_physical:
-            low = part.strip().lower()
-            if low in DATA_WIPE_PARTITIONS or low in SKIP_AUTO_FLASH_PARTITIONS:
-                continue
-            target = ab_target_name(part)
-            if low == "imagefv":
-                lines.append('run_step "erase imagefv_ab" "$FASTBOOT" erase imagefv_ab')
-            lines.append(f'echo "      Flashing {target}..."')
-            lines.append(
-                f'run_step "{target}" "$FASTBOOT" flash "{target}" "$IMAGES_DIR/{part}.img"'
-            )
+        _append_linux_physical_steps(lines, ordered_physical)
         lines.extend(
             [
                 "",

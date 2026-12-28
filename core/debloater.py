@@ -302,6 +302,15 @@ def build_app_inventory(
 
 ADB_SCAN_TIMEOUT_SEC = 30.0
 ADB_PKG_OP_TIMEOUT_SEC = 45.0
+_ADB_MIN_TIMEOUT_SEC = 0.5
+_ADB_POLL_INTERVAL_SEC = 0.2
+_ADB_KILL_WAIT_SEC = 2.0
+_ADB_READER_JOIN_TIMEOUT_SEC = 1.5
+_ADB_TIMEOUT_SNIPPET_LIMIT = 160
+_ADB_SCAN_ERROR_LIMIT = 240
+_ADB_RC_TIMEOUT = -1
+_ADB_RC_CANCELLED = -2
+_ADB_RC_LAUNCH_ERROR = -3
 
 _ADB_DISCONNECT_MARKERS = (
     "not found",
@@ -325,25 +334,25 @@ def _run_adb(
     timeout: float = ADB_SCAN_TIMEOUT_SEC,
     cancel_event: Optional[threading.Event] = None,
 ) -> Tuple[int, str]:
-    """Run an adb subprocess with safe timeout, cancellation, and no unhandled TimeoutExpired."""
-    cmd = [str(adb_exe)]
+    """Chạy lệnh adb với giới hạn thời gian và hủy an toàn (đọc stdout trên luồng riêng để tránh deadlock pipe)."""
+    command = [str(adb_exe)]
     if serial:
-        cmd.extend(["-s", serial])
-    cmd.extend(args)
+        command.extend(["-s", serial])
+    command.extend(args)
 
     try:
         proc = subprocess.Popen(
-            cmd,
+            command,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             creationflags=get_subprocess_creation_flags(),
         )
     except OSError as exc:
-        return -3, f"Failed to launch adb: {exc}"
+        return _ADB_RC_LAUNCH_ERROR, f"Failed to launch adb: {exc}"
 
     chunks: List[bytes] = []
 
-    def _drain_stdout() -> None:
+    def drain_stdout() -> None:
         if proc.stdout is None:
             return
         try:
@@ -356,10 +365,10 @@ def _run_adb(
             except OSError:
                 pass
 
-    reader = threading.Thread(target=_drain_stdout, daemon=True)
-    reader.start()
+    reader_thread = threading.Thread(target=drain_stdout, daemon=True)
+    reader_thread.start()
 
-    deadline = time.monotonic() + max(0.5, float(timeout))
+    deadline = time.monotonic() + max(_ADB_MIN_TIMEOUT_SEC, float(timeout))
     timed_out = False
     cancelled = False
 
@@ -372,7 +381,7 @@ def _run_adb(
             timed_out = True
             break
         try:
-            proc.wait(timeout=min(0.2, remaining))
+            proc.wait(timeout=min(_ADB_POLL_INTERVAL_SEC, remaining))
             break
         except subprocess.TimeoutExpired:
             continue
@@ -383,21 +392,21 @@ def _run_adb(
         except OSError:
             pass
         try:
-            proc.wait(timeout=2.0)
+            proc.wait(timeout=_ADB_KILL_WAIT_SEC)
         except subprocess.TimeoutExpired:
             pass
 
-    reader.join(timeout=1.5)
-    out = decode_subprocess_bytes(b"".join(chunks))
+    reader_thread.join(timeout=_ADB_READER_JOIN_TIMEOUT_SEC)
+    output_text = decode_subprocess_bytes(b"".join(chunks))
 
     if cancelled:
-        return -2, "Cancelled by user"
+        return _ADB_RC_CANCELLED, "Cancelled by user"
     if timed_out:
-        snippet = out.strip()[:160]
-        msg = f"Timed out after {timeout:.0f}s (device/PackageManager busy or ADB hung)"
-        return -1, f"{msg}: {snippet}" if snippet else msg
+        snippet = output_text.strip()[:_ADB_TIMEOUT_SNIPPET_LIMIT]
+        message = f"Timed out after {timeout:.0f}s (device/PackageManager busy or ADB hung)"
+        return _ADB_RC_TIMEOUT, f"{message}: {snippet}" if snippet else message
 
-    return int(proc.returncode if proc.returncode is not None else 0), out
+    return int(proc.returncode if proc.returncode is not None else 0), output_text
 
 
 def scan_device_packages(
@@ -432,6 +441,38 @@ def scan_device_packages(
     return build_app_inventory(sys_pkgs, usr_pkgs, all_sys_u)
 
 
+def _execute_package_adb_operation(
+    adb_exe: Path,
+    serial: str,
+    package_name: str,
+    adb_args: Sequence[str],
+    success_markers: Tuple[str, ...],
+    default_ok_text: str,
+    timeout: float,
+    cancel_event: Optional[threading.Event],
+) -> Tuple[bool, str]:
+    """Khung thực thi chung cho thao tác gỡ/khôi phục gói ứng dụng trên user 0 qua `_run_adb`."""
+    clean_package = package_name.strip()
+    if not clean_package or not PACKAGE_NAME_RE.match(clean_package):
+        return False, f"Invalid package name: {clean_package}"
+    try:
+        kwargs: Dict[str, object] = {"timeout": timeout}
+        if cancel_event is not None:
+            kwargs["cancel_event"] = cancel_event
+        return_code, raw_output = _run_adb(adb_exe, serial, [*adb_args, clean_package], **kwargs)  # type: ignore[arg-type]
+    except subprocess.TimeoutExpired:
+        return False, f"Timed out after {timeout:.0f}s (device/PackageManager busy or ADB hung)"
+    except OSError as exc:
+        return False, f"ADB execution error: {exc}"
+
+    clean_output = " | ".join(
+        line for raw_line in raw_output.splitlines() if (line := process_log_line(raw_line)) is not None
+    )
+    output_lower = raw_output.lower()
+    succeeded = return_code == 0 and any(marker in output_lower for marker in success_markers)
+    return succeeded, clean_output or (default_ok_text if succeeded else f"Exit code {return_code}")
+
+
 def uninstall_package_for_user0(
     adb_exe: Path,
     serial: str,
@@ -439,30 +480,17 @@ def uninstall_package_for_user0(
     timeout: float = ADB_PKG_OP_TIMEOUT_SEC,
     cancel_event: Optional[threading.Event] = None,
 ) -> Tuple[bool, str]:
-    """Uninstall a package for user 0 via `adb shell pm uninstall --user 0 <pkg>`."""
-    pkg = package_name.strip()
-    if not pkg or not PACKAGE_NAME_RE.match(pkg):
-        return False, f"Invalid package name: {pkg}"
-    try:
-        kwargs: Dict[str, object] = {"timeout": timeout}
-        if cancel_event is not None:
-            kwargs["cancel_event"] = cancel_event
-        rc, out = _run_adb(
-            adb_exe,
-            serial,
-            ["shell", "pm", "uninstall", "--user", "0", pkg],
-            **kwargs,  # type: ignore[arg-type]
-        )
-    except subprocess.TimeoutExpired:
-        return False, f"Timed out after {timeout:.0f}s (device/PackageManager busy or ADB hung)"
-    except OSError as exc:
-        return False, f"ADB execution error: {exc}"
-
-    clean_out = " | ".join(
-        ln for raw in out.splitlines() if (ln := process_log_line(raw)) is not None
+    """Gỡ cài đặt gói ứng dụng cho user 0 qua `adb shell pm uninstall --user 0 <pkg>` (không chạm /system)."""
+    return _execute_package_adb_operation(
+        adb_exe=adb_exe,
+        serial=serial,
+        package_name=package_name,
+        adb_args=("shell", "pm", "uninstall", "--user", "0"),
+        success_markers=("success",),
+        default_ok_text="Success",
+        timeout=timeout,
+        cancel_event=cancel_event,
     )
-    ok = rc == 0 and "success" in out.lower()
-    return ok, clean_out or ("Success" if ok else f"Exit code {rc}")
 
 
 def restore_package_existing(
@@ -472,31 +500,17 @@ def restore_package_existing(
     timeout: float = ADB_PKG_OP_TIMEOUT_SEC,
     cancel_event: Optional[threading.Event] = None,
 ) -> Tuple[bool, str]:
-    """Restore a previously uninstalled system package via `cmd package install-existing`."""
-    pkg = package_name.strip()
-    if not pkg or not PACKAGE_NAME_RE.match(pkg):
-        return False, f"Invalid package name: {pkg}"
-    try:
-        kwargs: Dict[str, object] = {"timeout": timeout}
-        if cancel_event is not None:
-            kwargs["cancel_event"] = cancel_event
-        rc, out = _run_adb(
-            adb_exe,
-            serial,
-            ["shell", "cmd", "package", "install-existing", "--user", "0", pkg],
-            **kwargs,  # type: ignore[arg-type]
-        )
-    except subprocess.TimeoutExpired:
-        return False, f"Timed out after {timeout:.0f}s (device/PackageManager busy or ADB hung)"
-    except OSError as exc:
-        return False, f"ADB execution error: {exc}"
-
-    clean_out = " | ".join(
-        ln for raw in out.splitlines() if (ln := process_log_line(raw)) is not None
+    """Khôi phục ứng dụng hệ thống đã gỡ qua `cmd package install-existing --user 0 <pkg>`."""
+    return _execute_package_adb_operation(
+        adb_exe=adb_exe,
+        serial=serial,
+        package_name=package_name,
+        adb_args=("shell", "cmd", "package", "install-existing", "--user", "0"),
+        success_markers=("installed for user", "success"),
+        default_ok_text="Restored",
+        timeout=timeout,
+        cancel_event=cancel_event,
     )
-    low = out.lower()
-    ok = rc == 0 and ("installed for user" in low or "success" in low)
-    return ok, clean_out or ("Restored" if ok else f"Exit code {rc}")
 
 
 class AdbPackageScanWorker(QThread):

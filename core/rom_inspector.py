@@ -39,6 +39,11 @@ SPACE_PART_RE = re.compile(
     re.IGNORECASE,
 )
 
+DUMPER_TERMINATE_WAIT_SECONDS = 2
+DUMPER_READ_CHUNK_BYTES = 4096
+DUMPER_ERROR_EXCERPT_LIMIT = 300
+_IGNORED_DUMPER_TOKENS = frozenset({"payload.bin", "found", "partitions", "total"})
+
 
 class RomInspectionError(RuntimeError):
     """Base error for ROM inspection failures."""
@@ -182,7 +187,7 @@ def parse_payload_dumper_list_output(output: str) -> List[Tuple[str, int]]:
 
     def _add(name: str, size_str: str) -> None:
         key = name.strip()
-        if not key or key.lower() in {"payload.bin", "found", "partitions", "total"}:
+        if not key or key.lower() in _IGNORED_DUMPER_TOKENS:
             return
         if key not in seen:
             seen.add(key)
@@ -263,17 +268,56 @@ def _read_zip_text_entry(zf: zipfile.ZipFile, candidates: Tuple[str, ...]) -> Op
     return None
 
 
+def _run_payload_dumper_list(
+    payload_dumper_exe: Path,
+    zip_path: Path,
+    cancel_event: Optional[threading.Event] = None,
+) -> str:
+    """Chạy `payload-dumper-go -l <zip_path>` để liệt kê phân vùng mà không giải nén file .zip."""
+    command = [str(payload_dumper_exe), "-l", str(zip_path)]
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            creationflags=get_subprocess_creation_flags(),
+        )
+        output_chunks: List[bytes] = []
+        assert process.stdout is not None
+        while True:
+            if cancel_event and cancel_event.is_set():
+                process.terminate()
+                try:
+                    process.wait(timeout=DUMPER_TERMINATE_WAIT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                raise RomInspectionError("Inspection cancelled.")
+            chunk = process.stdout.read(DUMPER_READ_CHUNK_BYTES)
+            if not chunk and process.poll() is not None:
+                break
+            if chunk:
+                output_chunks.append(chunk)
+        exit_code = process.wait()
+        combined_output = decode_subprocess_bytes(b"".join(output_chunks))
+    except RomInspectionError:
+        raise
+    except OSError as exc:
+        raise RomInspectionError(f"Failed to execute payload-dumper-go.exe: {exc}") from exc
+
+    if exit_code != 0:
+        raise RomInspectionError(
+            f"payload-dumper-go -l failed (exit {exit_code}): "
+            f"{combined_output.strip()[:DUMPER_ERROR_EXCERPT_LIMIT]}"
+        )
+    return combined_output
+
+
 def inspect_rom_zip(
     zip_path: Path,
     payload_dumper_exe: Optional[Path],
     cancel_event: Optional[threading.Event] = None,
 ) -> RomInfo:
-    """Inspect a Xiaomi Recovery ROM .zip without extracting the archive.
-
-    1. Validates ZIP integrity and payload.bin presence.
-    2. Reads META-INF/com/android/metadata, payload_properties.txt, dynamic_partitions_info.txt.
-    3. Runs `payload-dumper-go.exe -l <zip_path>` to list partitions and sizes.
-    """
+    """Kiểm tra Recovery ROM .zip trước khi giải nén: xác nhận payload.bin, đọc metadata và liệt kê phân vùng."""
     zip_path = Path(zip_path)
     if not zip_path.is_file():
         raise InvalidRomError(f"ROM file not found: {zip_path}")
@@ -282,9 +326,9 @@ def inspect_rom_zip(
     warnings: List[str] = []
 
     try:
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            infos = {i.filename.lower(): i for i in zf.infolist()}
-            payload_entry = infos.get("payload.bin")
+        with zipfile.ZipFile(zip_path, "r") as zip_archive:
+            entries_by_name = {info.filename.lower(): info for info in zip_archive.infolist()}
+            payload_entry = entries_by_name.get("payload.bin")
             if payload_entry is None:
                 raise InvalidRomError(
                     "Invalid Recovery ROM: 'payload.bin' was not found inside this .zip archive. "
@@ -293,10 +337,10 @@ def inspect_rom_zip(
             payload_size = payload_entry.file_size
 
             meta_text = _read_zip_text_entry(
-                zf, ("META-INF/com/android/metadata", "metadata")
+                zip_archive, ("META-INF/com/android/metadata", "metadata")
             )
-            props_text = _read_zip_text_entry(zf, ("payload_properties.txt",))
-            dyn_text = _read_zip_text_entry(zf, ("dynamic_partitions_info.txt",))
+            props_text = _read_zip_text_entry(zip_archive, ("payload_properties.txt",))
+            dynamic_text = _read_zip_text_entry(zip_archive, ("dynamic_partitions_info.txt",))
     except InvalidRomError:
         raise
     except zipfile.BadZipFile as exc:
@@ -306,21 +350,21 @@ def inspect_rom_zip(
     except OSError as exc:
         raise InvalidRomError(f"Unable to open {zip_path.name}: {exc}") from exc
 
-    meta = parse_key_value_text(meta_text) if meta_text else {}
+    metadata = parse_key_value_text(meta_text) if meta_text else {}
     if not meta_text:
         warnings.append("META-INF/com/android/metadata not found; codename may require manual check.")
 
     payload_props = parse_key_value_text(props_text) if props_text else {}
-    if dyn_text:
-        dynamic_info = parse_dynamic_partitions_info(dyn_text)
+    if dynamic_text:
+        dynamic_info = parse_dynamic_partitions_info(dynamic_text)
     else:
         dynamic_info = DynamicPartitionInfo()
         warnings.append(
             "dynamic_partitions_info.txt not found; using built-in logical partition fallback list."
         )
 
-    codename, allowed_codenames, miui_ver, android_ver, sdk_level, sec_patch = (
-        extract_metadata_summary(meta)
+    codename, allowed_codenames, miui_version, android_version, sdk_level, security_patch = (
+        extract_metadata_summary(metadata)
     )
 
     if not payload_dumper_exe or not payload_dumper_exe.is_file():
@@ -331,41 +375,7 @@ def inspect_rom_zip(
     if cancel_event and cancel_event.is_set():
         raise RomInspectionError("Inspection cancelled.")
 
-    cmd = [str(payload_dumper_exe), "-l", str(zip_path)]
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            creationflags=get_subprocess_creation_flags(),
-        )
-        output_chunks: List[bytes] = []
-        assert proc.stdout is not None
-        while True:
-            if cancel_event and cancel_event.is_set():
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                raise RomInspectionError("Inspection cancelled.")
-            chunk = proc.stdout.read(4096)
-            if not chunk and proc.poll() is not None:
-                break
-            if chunk:
-                output_chunks.append(chunk)
-        rc = proc.wait()
-        combined_output = decode_subprocess_bytes(b"".join(output_chunks))
-    except RomInspectionError:
-        raise
-    except OSError as exc:
-        raise RomInspectionError(f"Failed to execute payload-dumper-go.exe: {exc}") from exc
-
-    if rc != 0:
-        raise RomInspectionError(
-            f"payload-dumper-go -l failed (exit {rc}): {combined_output.strip()[:300]}"
-        )
-
+    combined_output = _run_payload_dumper_list(payload_dumper_exe, zip_path, cancel_event)
     raw_partitions = parse_payload_dumper_list_output(combined_output)
     if not raw_partitions:
         raise RomInspectionError(
@@ -379,12 +389,12 @@ def inspect_rom_zip(
         zip_size_bytes=zip_size,
         codename=codename,
         allowed_codenames=allowed_codenames,
-        miui_or_hyperos_version=miui_ver,
-        android_version=android_ver,
+        miui_or_hyperos_version=miui_version,
+        android_version=android_version,
         sdk_level=sdk_level,
-        security_patch=sec_patch,
-        post_build=meta.get("post-build", ""),
-        ota_type=meta.get("ota-type", ""),
+        security_patch=security_patch,
+        post_build=metadata.get("post-build", ""),
+        ota_type=metadata.get("ota-type", ""),
         payload_size_bytes=payload_size,
         payload_properties=payload_props,
         dynamic_info=dynamic_info,

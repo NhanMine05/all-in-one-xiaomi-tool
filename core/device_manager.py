@@ -33,6 +33,24 @@ NOT_FOUND_MARKERS = (
 )
 
 ADB_VALID_STATES = frozenset({"device", "recovery", "sideload", "unauthorized", "offline"})
+DEFAULT_CLI_TIMEOUT_SECONDS = 8.0
+FASTBOOT_DEVICES_TIMEOUT_SECONDS = 6.0
+FASTBOOT_GETVAR_TIMEOUT_SECONDS = 6.0
+ADB_DEVICES_TIMEOUT_SECONDS = 8.0
+ADB_GETPROP_TIMEOUT_SECONDS = 4.0
+DEVICE_REBOOT_TIMEOUT_SECONDS = 15.0
+_TRUTHY_FASTBOOT_VALUES = frozenset({"yes", "true", "1"})
+_FALSY_FASTBOOT_VALUES = frozenset({"no", "false", "0"})
+
+
+def _parse_fastboot_bool(raw_value: str) -> Optional[bool]:
+    """Chuyển chuỗi boolean từ `fastboot getvar` (yes/no, true/false, 1/0) sang bool hoặc None."""
+    normalized = raw_value.strip().lower()
+    if normalized in _TRUTHY_FASTBOOT_VALUES:
+        return True
+    if normalized in _FALSY_FASTBOOT_VALUES:
+        return False
+    return None
 
 
 class DeviceQueryError(RuntimeError):
@@ -136,20 +154,10 @@ def parse_device_vars(
     current_slot = parsed.get("current-slot", "").strip().lstrip("_")
 
     unlocked_raw = parsed.get("unlocked", "").strip()
-    unlocked: Optional[bool] = None
-    if unlocked_raw:
-        low_u = unlocked_raw.lower()
-        if low_u in {"yes", "true", "1"}:
-            unlocked = True
-        elif low_u in {"no", "false", "0"}:
-            unlocked = False
+    unlocked = _parse_fastboot_bool(unlocked_raw) if unlocked_raw else None
 
-    is_userspace: Optional[bool] = None
-    userspace_raw = parsed.get("is-userspace", "").strip().lower()
-    if userspace_raw in {"yes", "true", "1"}:
-        is_userspace = True
-    elif userspace_raw in {"no", "false", "0"}:
-        is_userspace = False
+    userspace_raw = parsed.get("is-userspace", "").strip()
+    is_userspace = _parse_fastboot_bool(userspace_raw) if userspace_raw else None
 
     anti = parsed.get("anti", "").strip()
 
@@ -173,7 +181,7 @@ def parse_device_vars(
 def _run_cli_cmd(
     exe_path: Path,
     args: List[str],
-    timeout: float = 8.0,
+    timeout: float = DEFAULT_CLI_TIMEOUT_SECONDS,
 ) -> Tuple[int, str]:
     proc = subprocess.run(
         [str(exe_path), *args],
@@ -186,34 +194,38 @@ def _run_cli_cmd(
 
 
 def list_fastboot_devices(fastboot_exe: Path) -> List[Tuple[str, str]]:
-    """Return currently connected fastboot devices [(serial, mode), ...]."""
+    """Liệt kê thiết bị đang kết nối ở chế độ Fastboot dưới dạng [(serial, mode), ...]."""
     if not fastboot_exe or not fastboot_exe.is_file():
         raise DeviceQueryError("fastboot.exe is not available. Download Platform-Tools first.")
     try:
-        _, out = _run_cli_cmd(fastboot_exe, ["devices"], timeout=6.0)
+        _, raw_output = _run_cli_cmd(fastboot_exe, ["devices"], timeout=FASTBOOT_DEVICES_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as exc:
         raise DeviceQueryError("Timed out querying `fastboot devices`.") from exc
     except OSError as exc:
         raise DeviceQueryError(f"Could not start fastboot.exe: {exc}") from exc
-    return parse_fastboot_devices(out)
+    return parse_fastboot_devices(raw_output)
 
 
 def list_adb_devices(adb_exe: Path) -> List[Dict[str, str]]:
-    """Return currently connected ADB devices parsed from `adb devices -l`."""
+    """Liệt kê thiết bị ADB đang kết nối qua `adb devices -l`."""
     if not adb_exe or not adb_exe.is_file():
         return []
     try:
-        _, out = _run_cli_cmd(adb_exe, ["devices", "-l"], timeout=8.0)
+        _, raw_output = _run_cli_cmd(adb_exe, ["devices", "-l"], timeout=ADB_DEVICES_TIMEOUT_SECONDS)
     except (subprocess.TimeoutExpired, OSError):
         return []
-    return parse_adb_devices_long(out)
+    return parse_adb_devices_long(raw_output)
 
 
 def _read_adb_prop(adb_exe: Path, serial: str, prop: str) -> str:
     try:
-        rc, out = _run_cli_cmd(adb_exe, ["-s", serial, "shell", "getprop", prop], timeout=4.0)
-        if rc == 0:
-            return out.strip().splitlines()[0].strip() if out.strip() else ""
+        return_code, raw_output = _run_cli_cmd(
+            adb_exe,
+            ["-s", serial, "shell", "getprop", prop],
+            timeout=ADB_GETPROP_TIMEOUT_SECONDS,
+        )
+        if return_code == 0 and raw_output.strip():
+            return raw_output.strip().splitlines()[0].strip()
     except (subprocess.TimeoutExpired, OSError):
         pass
     return ""
@@ -296,10 +308,12 @@ def read_connected_device(
                 if cancel_event and cancel_event.is_set():
                     raise DeviceQueryError("Device query cancelled.")
                 try:
-                    _, out = _run_cli_cmd(
-                        fastboot_exe, ["-s", serial, "getvar", var], timeout=6.0
+                    _, raw_output = _run_cli_cmd(
+                        fastboot_exe,
+                        ["-s", serial, "getvar", var],
+                        timeout=FASTBOOT_GETVAR_TIMEOUT_SECONDS,
                     )
-                    raw_outputs[var] = out
+                    raw_outputs[var] = raw_output
                 except subprocess.TimeoutExpired:
                     raw_outputs[var] = ""
                 except OSError as exc:
@@ -444,20 +458,20 @@ class DeviceRebootWorker(QThread):
             )
             cmd_str = f"{exe.name} {' '.join(args)}"
             self.log_message.emit("CMD", cmd_str)
-            rc, out = _run_cli_cmd(exe, args, timeout=15.0)
-            for raw_ln in out.splitlines():
-                clean = process_log_line(raw_ln)
-                if clean:
-                    lvl = "ERROR" if ("failed" in clean.lower() or "error" in clean.lower()) else "INFO"
-                    self.log_message.emit(lvl, clean)
-            if rc == 0:
-                msg = f"Sent reboot command -> {self.target.value} ({cmd_str})."
-                self.log_message.emit("OK", msg)
-                self.finished_result.emit(True, msg)
+            return_code, raw_output = _run_cli_cmd(exe, args, timeout=DEVICE_REBOOT_TIMEOUT_SECONDS)
+            for raw_line in raw_output.splitlines():
+                clean_line = process_log_line(raw_line)
+                if clean_line:
+                    level = "ERROR" if ("failed" in clean_line.lower() or "error" in clean_line.lower()) else "INFO"
+                    self.log_message.emit(level, clean_line)
+            if return_code == 0:
+                message = f"Sent reboot command -> {self.target.value} ({cmd_str})."
+                self.log_message.emit("OK", message)
+                self.finished_result.emit(True, message)
             else:
-                msg = f"Reboot to {self.target.value} failed (exit code {rc})."
-                self.log_message.emit("ERROR", msg)
-                self.finished_result.emit(False, msg)
+                message = f"Reboot to {self.target.value} failed (exit code {return_code})."
+                self.log_message.emit("ERROR", message)
+                self.finished_result.emit(False, message)
         except Exception as exc:
             self.log_message.emit("ERROR", str(exc))
             self.finished_result.emit(False, str(exc))

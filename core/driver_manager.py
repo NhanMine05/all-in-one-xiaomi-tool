@@ -33,6 +33,11 @@ from core.models import get_app_root, get_resource_path, get_subprocess_creation
 
 
 DRIVER_UPDATE_URL = "https://www.gsmofficial.com/oppo-qcom-mtk-driver/"
+PNPUTIL_TIMEOUT_SECONDS = 12
+WIN32_ERROR_CANCELLED = 1223
+WIN32_REBOOT_REQUIRED_EXIT_CODE = 3010
+WIN32_NO_BETTER_DRIVER_EXIT_CODE = 259
+DRIVER_SUCCESS_EXIT_CODES = (0, WIN32_REBOOT_REQUIRED_EXIT_CODE, WIN32_NO_BETTER_DRIVER_EXIT_CODE)
 
 # Match patterns for `pnputil /enum-drivers` blocks
 QCOM_INF_TOKENS = (
@@ -284,7 +289,7 @@ def check_qcom_mtk_drivers(drivers_dir: Optional[Path] = None) -> DriverCheckRes
             ["pnputil", "/enum-drivers"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            timeout=12,
+            timeout=PNPUTIL_TIMEOUT_SECONDS,
             creationflags=get_subprocess_creation_flags(),
         )
         raw_text = decode_subprocess_bytes(proc.stdout or b"")
@@ -326,7 +331,6 @@ def _run_elevated_windows_command(file_path: str, parameters: str) -> Tuple[Opti
     SEE_MASK_NOCLOSEPROCESS = 0x00000040
     SW_HIDE = 0
     INFINITE = 0xFFFFFFFF
-    ERROR_CANCELLED = 1223
 
     class SHELLEXECUTEINFOW(ctypes.Structure):
         _fields_ = [
@@ -360,10 +364,10 @@ def _run_elevated_windows_command(file_path: str, parameters: str) -> Tuple[Opti
 
     ok = shell32.ShellExecuteExW(ctypes.byref(sei))
     if not ok:
-        err = ctypes.get_last_error()
-        if err == ERROR_CANCELLED:
+        last_error = ctypes.get_last_error()
+        if last_error == WIN32_ERROR_CANCELLED:
             return None, True
-        return err or 1, False
+        return last_error or 1, False
 
     if not sei.hProcess:
         return 0, False
@@ -377,11 +381,50 @@ def _run_elevated_windows_command(file_path: str, parameters: str) -> Tuple[Opti
         kernel32.CloseHandle(sei.hProcess)
 
 
+def _build_driver_install_script(status: DriverCheckResult, log_file: Path) -> str:
+    """Dựng script .cmd chạy dưới quyền Administrator để cài các gói .inf qua pnputil hoặc bộ cài .msi/.exe."""
+    script_lines: List[str] = [
+        "@echo off",
+        "setlocal EnableDelayedExpansion",
+        "set FINAL_RC=0",
+    ]
+
+    if status.local_inf_files:
+        inf_pattern = str(status.local_drivers_dir / "*.inf")
+        script_lines.extend(
+            [
+                f'echo Installing INF drivers from "{status.local_drivers_dir}" > "{log_file}"',
+                f'pnputil /add-driver "{inf_pattern}" /subdirs /install >> "{log_file}" 2>&1',
+                "set RC=%ERRORLEVEL%",
+                # 0 = Thành công, 3010 = Cần khởi động lại Windows, 259 = Đã có driver mới/phù hợp hơn
+                f"if %RC% NEQ 0 if %RC% NEQ {WIN32_REBOOT_REQUIRED_EXIT_CODE} if %RC% NEQ {WIN32_NO_BETTER_DRIVER_EXIT_CODE} set FINAL_RC=%RC%",
+            ]
+        )
+    elif status.local_installers:
+        for idx, installer_path in enumerate(status.local_installers):
+            if installer_path.suffix.lower() == ".msi":
+                command_line = f'msiexec /i "{installer_path}" /passive /norestart'
+            else:
+                command_line = f'"{installer_path}"'
+            redirect = ">" if idx == 0 else ">>"
+            script_lines.extend(
+                [
+                    f'echo Running installer "{installer_path.name}" {redirect} "{log_file}"',
+                    f'{command_line} >> "{log_file}" 2>&1',
+                    "set RC=%ERRORLEVEL%",
+                    f"if %RC% NEQ 0 if %RC% NEQ {WIN32_REBOOT_REQUIRED_EXIT_CODE} set FINAL_RC=%RC%",
+                ]
+            )
+
+    script_lines.append("exit /b %FINAL_RC%")
+    return "\r\n".join(script_lines) + "\r\n"
+
+
 def install_local_drivers(
     drivers_dir: Optional[Path] = None,
     force_reinstall: bool = False,
 ) -> DriverInstallResult:
-    """Install local Qualcomm/MediaTek/Google USB driver packages from `./drivers/` via UAC."""
+    """Cài gói driver USB Qualcomm/MediaTek/Google cục bộ từ `./drivers/` qua UAC Administrator."""
     status = check_qcom_mtk_drivers(drivers_dir)
 
     if status.all_required_installed and not force_reinstall:
@@ -408,52 +451,13 @@ def install_local_drivers(
             message="Driver installation is only supported on Windows.",
         )
 
-    with tempfile.TemporaryDirectory(prefix="xrf_drv_") as tmp:
-        tmp_dir = Path(tmp)
-        log_file = tmp_dir / "driver_install.log"
-        cmd_script = tmp_dir / "install_drivers.cmd"
+    with tempfile.TemporaryDirectory(prefix="xrf_drv_") as temp_root:
+        temp_dir = Path(temp_root)
+        log_file = temp_dir / "driver_install.log"
+        cmd_script = temp_dir / "install_drivers.cmd"
+        cmd_script.write_text(_build_driver_install_script(status, log_file), encoding="utf-8")
 
-        script_lines: List[str] = [
-            "@echo off",
-            "setlocal EnableDelayedExpansion",
-            "set FINAL_RC=0",
-        ]
-
-        if status.local_inf_files:
-            # Install all .inf packages recursively using pnputil
-            inf_pattern = str(status.local_drivers_dir / "*.inf")
-            script_lines.extend(
-                [
-                    f'echo Installing INF drivers from "{status.local_drivers_dir}" > "{log_file}"',
-                    f'pnputil /add-driver "{inf_pattern}" /subdirs /install >> "{log_file}" 2>&1',
-                    "set RC=%ERRORLEVEL%",
-                    # 0 = OK, 3010 = OK (reboot required), 259 = no better/new driver needed
-                    "if %RC% NEQ 0 if %RC% NEQ 3010 if %RC% NEQ 259 set FINAL_RC=%RC%",
-                ]
-            )
-        elif status.local_installers:
-            for idx, inst in enumerate(status.local_installers):
-                if inst.suffix.lower() == ".msi":
-                    cmd_line = f'msiexec /i "{inst}" /passive /norestart'
-                else:
-                    cmd_line = f'"{inst}"'
-                redir = ">" if idx == 0 else ">>"
-                script_lines.extend(
-                    [
-                        f'echo Running installer "{inst.name}" {redir} "{log_file}"',
-                        f'{cmd_line} >> "{log_file}" 2>&1',
-                        "set RC=%ERRORLEVEL%",
-                        "if %RC% NEQ 0 if %RC% NEQ 3010 set FINAL_RC=%RC%",
-                    ]
-                )
-
-        script_lines.append("exit /b %FINAL_RC%")
-        cmd_script.write_text("\r\n".join(script_lines) + "\r\n", encoding="utf-8")
-
-        exit_code, cancelled = _run_elevated_windows_command(
-            "cmd.exe",
-            f'/c "{cmd_script}"',
-        )
+        exit_code, cancelled = _run_elevated_windows_command("cmd.exe", f'/c "{cmd_script}"')
 
         output_text = ""
         if log_file.is_file():
@@ -465,25 +469,29 @@ def install_local_drivers(
         if cancelled:
             return DriverInstallResult(
                 status=DriverInstallStatus.CANCELLED,
-                exit_code=1223,
+                exit_code=WIN32_ERROR_CANCELLED,
                 message="Driver installation was cancelled at the UAC prompt.",
                 output=output_text,
             )
 
-        rc = exit_code if exit_code is not None else 1
-        if rc in (0, 3010, 259):
-            note = " (system restart may be required)" if rc == 3010 else ""
+        final_code = exit_code if exit_code is not None else 1
+        if final_code in DRIVER_SUCCESS_EXIT_CODES:
+            reboot_note = (
+                " (system restart may be required)"
+                if final_code == WIN32_REBOOT_REQUIRED_EXIT_CODE
+                else ""
+            )
             return DriverInstallResult(
                 status=DriverInstallStatus.INSTALLED,
-                exit_code=rc,
-                message=f"Drivers installed successfully{note}.",
+                exit_code=final_code,
+                message=f"Drivers installed successfully{reboot_note}.",
                 output=output_text,
             )
 
         return DriverInstallResult(
             status=DriverInstallStatus.FAILED,
-            exit_code=rc,
-            message=f"Driver installation failed with exit code {rc}.",
+            exit_code=final_code,
+            message=f"Driver installation failed with exit code {final_code}.",
             output=output_text,
         )
 

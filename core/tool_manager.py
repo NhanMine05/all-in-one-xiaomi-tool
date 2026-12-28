@@ -71,6 +71,16 @@ REQUIRED_SCRCPY_FILES = (
 
 USER_AGENT = "XiaomiRecoveryToFastbootStudio/1.2 (+https://github.com)"
 
+MIN_PE_HEADER_BYTES = 64
+MIN_ELF_HEADER_BYTES = 16
+VERSION_PROBE_TIMEOUT_SECONDS = 3
+VERSION_INFO_MAX_CHARS = 96
+API_FETCH_TIMEOUT_SECONDS = 20
+CHECKSUM_FETCH_TIMEOUT_SECONDS = 15
+STREAM_DOWNLOAD_TIMEOUT_SECONDS = 30
+DOWNLOAD_CHUNK_BYTES = 65_536
+SHA256_HEX_LENGTH = 64
+
 
 class ToolDownloadError(RuntimeError):
     """Raised when downloading or verifying an external binary fails."""
@@ -81,23 +91,23 @@ class ToolDownloadCancelled(RuntimeError):
 
 
 def is_valid_pe_executable(path: Path) -> bool:
-    """Verify file exists, is non-empty, and starts with Windows PE 'MZ' header."""
+    """Kiểm tra tệp tồn tại, đủ kích thước tối thiểu và bắt đầu bằng header PE 'MZ' của Windows."""
     try:
-        if not path.is_file() or path.stat().st_size < 64:
+        if not path.is_file() or path.stat().st_size < MIN_PE_HEADER_BYTES:
             return False
-        with path.open("rb") as fh:
-            return fh.read(2) == b"MZ"
+        with path.open("rb") as binary_file:
+            return binary_file.read(2) == b"MZ"
     except OSError:
         return False
 
 
 def is_valid_elf_executable(path: Path) -> bool:
-    """Verify file exists, is non-empty, and starts with Linux ELF or script shebang header."""
+    """Kiểm tra tệp tồn tại và bắt đầu bằng magic ELF hoặc shebang '#!' trên Linux."""
     try:
-        if not path.is_file() or path.stat().st_size < 16:
+        if not path.is_file() or path.stat().st_size < MIN_ELF_HEADER_BYTES:
             return False
-        with path.open("rb") as fh:
-            magic = fh.read(4)
+        with path.open("rb") as binary_file:
+            magic = binary_file.read(4)
             return magic == b"\x7fELF" or magic[:2] == b"#!"
     except OSError:
         return False
@@ -138,27 +148,27 @@ def _build_ssl_context() -> Optional[ssl.SSLContext]:
 
 
 def _probe_binary_version(exe: Path, args: List[str]) -> str:
-    """Run a quick non-blocking version probe with short timeout."""
+    """Thăm dò nhanh chuỗi phiên bản của công cụ CLI với giới hạn thời gian ngắn."""
     try:
         proc = subprocess.run(
             [str(exe), *args],
             capture_output=True,
-            timeout=3,
+            timeout=VERSION_PROBE_TIMEOUT_SECONDS,
             creationflags=get_subprocess_creation_flags(),
         )
-        stdout_txt = decode_subprocess_bytes(proc.stdout or b"")
-        stderr_txt = decode_subprocess_bytes(proc.stderr or b"")
-        combined = (stdout_txt + "\n" + stderr_txt).strip()
+        stdout_text = decode_subprocess_bytes(proc.stdout or b"")
+        stderr_text = decode_subprocess_bytes(proc.stderr or b"")
+        combined = (stdout_text + "\n" + stderr_text).strip()
         for line in combined.splitlines():
             clean = line.strip()
             if not clean:
                 continue
-            low = clean.lower()
-            if low.startswith("usage of ") or low.startswith("usage:"):
+            line_lower = clean.lower()
+            if line_lower.startswith("usage of ") or line_lower.startswith("usage:"):
                 continue
-            if "version" in low or "fastboot" in low or "lpmake" in low or "scrcpy" in low:
+            if "version" in line_lower or "fastboot" in line_lower or "lpmake" in line_lower or "scrcpy" in line_lower:
                 clean = clean.split(" (http")[0].strip()
-                return clean[:96]
+                return clean[:VERSION_INFO_MAX_CHARS]
         return ""
     except Exception:
         pass
@@ -422,7 +432,9 @@ class ToolManager:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=20, context=_build_ssl_context()) as resp:
+            with urllib.request.urlopen(
+                req, timeout=API_FETCH_TIMEOUT_SECONDS, context=_build_ssl_context()
+            ) as resp:
                 data = resp.read().decode("utf-8", errors="replace")
             return json.loads(data)
         except urllib.error.HTTPError as exc:
@@ -444,17 +456,19 @@ class ToolManager:
         part_file = dest_file.with_suffix(dest_file.suffix + ".part")
 
         try:
-            with urllib.request.urlopen(req, timeout=30, context=_build_ssl_context()) as resp:
+            with urllib.request.urlopen(
+                req, timeout=STREAM_DOWNLOAD_TIMEOUT_SECONDS, context=_build_ssl_context()
+            ) as resp:
                 total_header = resp.headers.get("Content-Length")
                 total_bytes = int(total_header) if total_header and total_header.isdigit() else 0
                 downloaded = 0
-                with part_file.open("wb") as out:
+                with part_file.open("wb") as output_stream:
                     while True:
                         self._check_cancel(cancel_event)
-                        chunk = resp.read(65536)
+                        chunk = resp.read(DOWNLOAD_CHUNK_BYTES)
                         if not chunk:
                             break
-                        out.write(chunk)
+                        output_stream.write(chunk)
                         sha.update(chunk)
                         downloaded += len(chunk)
                         if progress_cb:
@@ -530,12 +544,14 @@ class ToolManager:
                         str(asset["browser_download_url"]),
                         headers={"User-Agent": USER_AGENT},
                     )
-                    with urllib.request.urlopen(req, timeout=15, context=_build_ssl_context()) as resp:
+                    with urllib.request.urlopen(
+                        req, timeout=CHECKSUM_FETCH_TIMEOUT_SECONDS, context=_build_ssl_context()
+                    ) as resp:
                         text = resp.read().decode("utf-8", errors="replace")
                     for line in text.splitlines():
                         parts = line.strip().split()
                         if len(parts) >= 2 and asset_name.lower() in parts[-1].lower():
-                            if len(parts[0]) == 64:
+                            if len(parts[0]) == SHA256_HEX_LENGTH:
                                 expected_sha = parts[0].lower()
                                 break
                 except Exception:
