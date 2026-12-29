@@ -1,4 +1,4 @@
-"""Cấu hình điều hướng 12 trang của ứng dụng: chỉ số trang, tiêu đề, icon thanh bên và từ khóa tìm nhanh."""
+"""Cấu hình điều hướng 13 trang của ứng dụng: chỉ số trang, tiêu đề, icon thanh bên và từ khóa tìm nhanh."""
 
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ PAGE_QUICK_TOOLS = 4
 PAGE_DEBLOAT = 5
 PAGE_SCRCPY = 6
 PAGE_VENDOR_BOOT = 7
-PAGE_TOOLKIT = 8
-PAGE_TERMINAL = 9
-PAGE_TOOLS = 10
-PAGE_SETTINGS = 11
+PAGE_ABL_PATCHER = 8
+PAGE_TOOLKIT = 9
+PAGE_TERMINAL = 10
+PAGE_TOOLS = 11
+PAGE_SETTINGS = 12
 
 PAGE_TITLES: Tuple[str, ...] = (
     "overview.page_title",
@@ -28,6 +29,7 @@ PAGE_TITLES: Tuple[str, ...] = (
     "debloat.page_title",
     "scrcpy.page_title",
     "vendor_boot.page_title",
+    "abl_patcher.page_title",
     "toolkit.page_title",
     "terminal.page_title",
     "tools.page_title",
@@ -43,6 +45,7 @@ PAGE_SUBTITLES: Tuple[str, ...] = (
     "overview.qk_debloat_sub",
     "overview.qk_scrcpy_sub",
     "overview.qk_vboot_sub",
+    "abl_patcher.page_subtitle",
     "toolkit.page_title",
     "terminal.page_title",
     "overview.tools_detail_ready",
@@ -58,6 +61,7 @@ NAV_DEFS: Tuple[Tuple[str, str], ...] = (
     ("sparkles", "nav.debloat"),
     ("monitor", "nav.scrcpy"),
     ("shield_off", "nav.vendor_boot"),
+    ("cpu", "nav.abl_patcher"),
     ("key", "nav.toolkit"),
     ("terminal", "nav.terminal"),
     ("tools", "nav.tools"),
@@ -73,13 +77,14 @@ PAGE_KEY_MAP: Dict[str, int] = {
     "debloat": PAGE_DEBLOAT,
     "scrcpy": PAGE_SCRCPY,
     "vendor_boot": PAGE_VENDOR_BOOT,
+    "abl_patcher": PAGE_ABL_PATCHER,
     "toolkit": PAGE_TOOLKIT,
     "terminal": PAGE_TERMINAL,
     "tools": PAGE_TOOLS,
     "settings": PAGE_SETTINGS,
 }
 
-# Từ khóa tìm nhanh không dấu (VI + EN) ứng theo đúng chỉ số 0..11 của từng trang
+# Từ khóa tìm nhanh không dấu (VI + EN) ứng theo đúng chỉ số 0..12 của từng trang
 PAGE_SEARCH_KEYWORDS: Tuple[str, ...] = (
     # 0: PAGE_OVERVIEW
     "overview dashboard home status device storage disk telemetry tong quan trang chu",
@@ -97,13 +102,15 @@ PAGE_SEARCH_KEYWORDS: Tuple[str, ...] = (
     "scrcpy screen mirror display control record cast usb adb chieu man hinh dieu khien",
     # 7: PAGE_VENDOR_BOOT
     "vendor_boot vendor boot noavb no-avb avb avb0 dm-verity verity fstab patch ramdisk lz4 diff va",
-    # 8: PAGE_TOOLKIT
+    # 8: PAGE_ABL_PATCHER
+    "abl superfastboot efisp fakelock hwc global extractfv patch_abl genfw linuxloader uefi qualcomm elf_inject",
+    # 9: PAGE_TOOLKIT
     "k100 k100pm pro max tool toolkit unlock bootloader root kernelsu magisk apk zip module mo khoa",
-    # 9: PAGE_TERMINAL
+    # 10: PAGE_TERMINAL
     "cmd terminal shell console command cli adb fastboot powershell dong lenh",
-    # 10: PAGE_TOOLS
+    # 11: PAGE_TOOLS
     "tools binary binaries payload-dumper fastboot adb lpmake scrcpy driver drivers usb qualcomm mediatek qcom mtk install download cong cu",
-    # 11: PAGE_SETTINGS
+    # 12: PAGE_SETTINGS
     "settings config preferences language theme dark light appearance output folder url cai dat ngon ngu giao dien toi sang",
 )
 
@@ -127,6 +134,8 @@ def build_quick_search_subtitle(i18n: I18nManager, page_index: int) -> str:
         return translate("overview.qk_scrcpy_sub")
     if page_index == PAGE_VENDOR_BOOT:
         return translate("overview.qk_vboot_sub")
+    if page_index == PAGE_ABL_PATCHER:
+        return translate("abl_patcher.page_subtitle")
     if page_index == PAGE_TOOLKIT:
         return translate("toolkit.page_title")
     if page_index == PAGE_TERMINAL:

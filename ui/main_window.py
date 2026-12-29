@@ -35,6 +35,7 @@ from core.driver_manager import (
 from core.i18n import I18nManager
 from core.models import APP_NAME, DeviceInfo, IS_WINDOWS, RebootTarget, ToolStatus
 from core.tool_manager import ToolManager
+from ui.abl_patcher_page import AblPatcherPage
 from ui.cloud_extract_page import CloudExtractPage
 from ui.convert_page import ConvertPage
 from ui.debloat_page import DebloatPage
@@ -42,6 +43,7 @@ from ui.flash_page import FlashPage
 from ui.icons import app_icon, svg_icon
 from ui.navigation_spec import (
     NAV_DEFS,
+    PAGE_ABL_PATCHER,
     PAGE_CLOUD_EXTRACT,
     PAGE_CONVERT,
     PAGE_DEBLOAT,
@@ -105,6 +107,7 @@ class MainWindow(QMainWindow):
     PAGE_DEBLOAT = PAGE_DEBLOAT
     PAGE_SCRCPY = PAGE_SCRCPY
     PAGE_VENDOR_BOOT = PAGE_VENDOR_BOOT
+    PAGE_ABL_PATCHER = PAGE_ABL_PATCHER
     PAGE_TOOLKIT = PAGE_TOOLKIT
     PAGE_TERMINAL = PAGE_TERMINAL
     PAGE_TOOLS = PAGE_TOOLS
@@ -406,6 +409,7 @@ class MainWindow(QMainWindow):
         self._debloat_page = DebloatPage(self.i18n, self.tool_manager, device_store=self.device_store)
         self._scrcpy_page = ScrcpyPage(self.i18n, self.tool_manager, device_store=self.device_store)
         self._vendor_boot_page = VendorBootPage(self.i18n)
+        self._abl_patcher_page = AblPatcherPage(self.i18n)
         self._toolkit_page = ToolkitPage(self.i18n, self.tool_manager, device_store=self.device_store)
         self._terminal_page = TerminalPage(self.i18n, self.tool_manager)
         self._tools_page = ToolsPage(self.i18n, self.config_store, self.tool_manager)
@@ -420,6 +424,7 @@ class MainWindow(QMainWindow):
             self._debloat_page,
             self._scrcpy_page,
             self._vendor_boot_page,
+            self._abl_patcher_page,
             self._toolkit_page,
             self._terminal_page,
             self._tools_page,
@@ -434,6 +439,7 @@ class MainWindow(QMainWindow):
         self._convert_page.open_in_flash_requested.connect(self._open_converted_in_flash)
         self._cloud_extract_page.open_in_quick_flash_requested.connect(self._open_img_in_quick_flash)
         self._cloud_extract_page.open_in_vendor_boot_requested.connect(self._open_img_in_vendor_boot)
+        self._cloud_extract_page.open_in_abl_patcher_requested.connect(self._open_img_in_abl_patcher)
         self._convert_page.open_tools_requested.connect(lambda: self.switch_page(self.PAGE_TOOLS))
         self._convert_page.request_device_read.connect(self.read_connected_device)
         self._flash_page.request_device_read.connect(self.read_connected_device)
@@ -762,6 +768,7 @@ class MainWindow(QMainWindow):
             self._debloat_page,
             self._scrcpy_page,
             self._vendor_boot_page,
+            self._abl_patcher_page,
             self._toolkit_page,
             self._terminal_page,
             self._tools_page,
@@ -791,6 +798,10 @@ class MainWindow(QMainWindow):
     def _open_img_in_vendor_boot(self, img_path: str) -> None:
         self._vendor_boot_page.load_image(img_path)
         self.switch_page(self.PAGE_VENDOR_BOOT)
+
+    def _open_img_in_abl_patcher(self, img_path: str) -> None:
+        self._abl_patcher_page.load_image(img_path)
+        self.switch_page(self.PAGE_ABL_PATCHER)
 
     # ================= TRẠNG THÁI THIẾT BỊ CHUNG =================
     def read_connected_device(self) -> None:
@@ -981,6 +992,7 @@ class MainWindow(QMainWindow):
             self._debloat_page,
             self._scrcpy_page,
             self._vendor_boot_page,
+            self._abl_patcher_page,
             self._toolkit_page,
             self._tools_page,
         )
@@ -1000,6 +1012,7 @@ class MainWindow(QMainWindow):
                 self._cloud_extract_page,
                 self._debloat_page,
                 self._scrcpy_page,
+                self._abl_patcher_page,
                 self._toolkit_page,
                 self._tools_page,
             ):

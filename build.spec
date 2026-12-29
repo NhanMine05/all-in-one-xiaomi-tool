@@ -35,6 +35,15 @@ if k100_vendor_dir.is_dir():
             rel_parent = k100_file.parent.relative_to(project_root).as_posix()
             datas.append((str(k100_file), rel_parent))
 
+# Bundle Qualcomm ABL Patcher runtime binaries and loader.elf on Windows
+if is_windows:
+    abl_vendor_dir = project_root / "vendor" / "abl_patcher"
+    if abl_vendor_dir.is_dir():
+        for abl_file in abl_vendor_dir.rglob("*"):
+            if abl_file.is_file():
+                rel_parent = abl_file.parent.relative_to(project_root).as_posix()
+                datas.append((str(abl_file), rel_parent))
+
 a = Analysis(
     ["main.py"],
     pathex=[str(project_root)],

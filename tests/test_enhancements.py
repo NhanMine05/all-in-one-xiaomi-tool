@@ -516,8 +516,8 @@ def test_main_window_tab_switches_device_persistence_and_driver_banner_dismiss(
     monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
     win = MainWindow()
     try:
-        # 12 pages: Overview Bento + Convert, Cloud Extractor, Flash, Quick Flash & Reboot, ADB Debloater, Scrcpy, Vendor Boot No-AVB, K100 Tool, CMD/Terminal, Tools, Settings
-        assert win._stack.count() == 12
+        # 13 pages: Overview Bento + Convert, Cloud Extractor, Flash, Quick Flash & Reboot, ADB Debloater, Scrcpy, Vendor Boot No-AVB, ABL Patcher, K100 Tool, CMD/Terminal, Tools, Settings
+        assert win._stack.count() == 13
         assert len(win._nav_buttons) == len(win.NAV_DEFS)
         from ui.theme import TOKENS as T
         from ui.widgets import escape_btn_text
@@ -584,6 +584,7 @@ def test_main_window_tab_switches_device_persistence_and_driver_banner_dismiss(
         win.switch_page(win.PAGE_DEBLOAT)
         win.switch_page(win.PAGE_SCRCPY)
         win.switch_page(win.PAGE_VENDOR_BOOT)
+        win.switch_page(win.PAGE_ABL_PATCHER)
         win.switch_page(win.PAGE_TOOLKIT)
         win.switch_page(win.PAGE_TERMINAL)
         win.switch_page(win.PAGE_TOOLS)
@@ -696,6 +697,10 @@ def test_quick_search_accent_insensitive_and_keyword_matching(
             "vendor_boot": win.PAGE_VENDOR_BOOT,
             "noavb": win.PAGE_VENDOR_BOOT,
             "fstab": win.PAGE_VENDOR_BOOT,
+            "abl": win.PAGE_ABL_PATCHER,
+            "superfastboot": win.PAGE_ABL_PATCHER,
+            "efisp": win.PAGE_ABL_PATCHER,
+            "fakelock": win.PAGE_ABL_PATCHER,
             "k100": win.PAGE_TOOLKIT,
             "unlock": win.PAGE_TOOLKIT,
             "root": win.PAGE_TOOLKIT,

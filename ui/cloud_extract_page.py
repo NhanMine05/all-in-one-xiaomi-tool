@@ -69,6 +69,7 @@ class CloudExtractPage(QWidget):
 
     open_in_quick_flash_requested = Signal(str)
     open_in_vendor_boot_requested = Signal(str)
+    open_in_abl_patcher_requested = Signal(str)
 
     def __init__(
         self,
@@ -331,6 +332,13 @@ class CloudExtractPage(QWidget):
         self._send_vboot_btn.clicked.connect(self._handoff_to_vendor_boot)
         run_row.addWidget(self._send_vboot_btn)
 
+        self._send_abl_btn = QPushButton()
+        self._send_abl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._send_abl_btn, "cpu", "accent", size=14)
+        self._send_abl_btn.setVisible(False)
+        self._send_abl_btn.clicked.connect(self._handoff_to_abl_patcher)
+        run_row.addWidget(self._send_abl_btn)
+
         self._cancel_btn = QPushButton()
         self._cancel_btn.setProperty("variant", "danger")
         self._cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -387,6 +395,7 @@ class CloudExtractPage(QWidget):
         self._extract_btn.setText(escape_btn_text(translate("cloud.extract_btn")))
         self._send_quick_flash_btn.setText(escape_btn_text(translate("cloud.handoff_quick_flash")))
         self._send_vboot_btn.setText(escape_btn_text(translate("cloud.handoff_vendor_boot")))
+        self._send_abl_btn.setText(escape_btn_text(translate("cloud.handoff_abl_patcher")))
 
         self._log_console.retranslate()
         self._refresh_header_pills()
@@ -547,6 +556,7 @@ class CloudExtractPage(QWidget):
         self._err_banner.setVisible(False)
         self._send_quick_flash_btn.setVisible(False)
         self._send_vboot_btn.setVisible(False)
+        self._send_abl_btn.setVisible(False)
         self._close_session()
         self._source_info = None
         self._selection_map.clear()
@@ -812,6 +822,7 @@ class CloudExtractPage(QWidget):
         self._err_banner.setVisible(False)
         self._send_quick_flash_btn.setVisible(False)
         self._send_vboot_btn.setVisible(False)
+        self._send_abl_btn.setVisible(False)
         self._progress_bar.setValue(0)
         set_dynamic_prop(self._progress_bar, "state", "")
 
@@ -907,11 +918,13 @@ class CloudExtractPage(QWidget):
         self._status_lbl.setText(message)
         self._log_console.append_log("OK", message)
 
-        # Hiện nút chuyển tiếp 1 chạm khi có ảnh .img hoặc vendor_boot.img vừa trích xuất xong
+        # Hiện nút chuyển tiếp 1 chạm khi có ảnh .img, vendor_boot.img hoặc abl.img vừa trích xuất xong
         image_paths = [path for path in summary.extracted_paths if path.is_file() and path.suffix.lower() == ".img"]
         vendor_boot_paths = [path for path in image_paths if path.name.lower() == "vendor_boot.img"]
+        abl_paths = [path for path in image_paths if path.name.lower() == "abl.img"]
         self._send_quick_flash_btn.setVisible(len(image_paths) > 0)
         self._send_vboot_btn.setVisible(len(vendor_boot_paths) > 0)
+        self._send_abl_btn.setVisible(len(abl_paths) > 0)
 
     def _handoff_to_quick_flash(self) -> None:
         images = [path for path in self._last_extracted_paths if path.is_file() and path.suffix.lower() == ".img"]
@@ -929,6 +942,14 @@ class CloudExtractPage(QWidget):
         )
         if vendor_boot is not None:
             self.open_in_vendor_boot_requested.emit(str(vendor_boot))
+
+    def _handoff_to_abl_patcher(self) -> None:
+        abl_img = next(
+            (path for path in self._last_extracted_paths if path.is_file() and path.name.lower() == "abl.img"),
+            None,
+        )
+        if abl_img is not None:
+            self.open_in_abl_patcher_requested.emit(str(abl_img))
 
 
 __all__ = ["CloudExtractPage", "XiaomiRomLookupDialog", "RomLookupDialog"]
