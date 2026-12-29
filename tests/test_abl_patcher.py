@@ -127,7 +127,7 @@ def test_abl_patcher_page_renders_loads_image_and_retranslates(qapp: QApplicatio
     i18n = I18nManager(initial_lang="vi")
     page = AblPatcherPage(i18n)
     try:
-        assert page._tabs.count() == 3
+        assert page._tabs.count() == 4
         assert "6/6" in page._env_pill._text
 
         sample_abl = tmp_path / "abl.img"
@@ -173,6 +173,102 @@ def test_cloud_extract_page_shows_abl_handoff_when_abl_img_extracted(
         assert not page._send_abl_btn.isHidden()
         page._handoff_to_abl_patcher()
         assert received == [str(abl_img)]
+    finally:
+        page.close()
+        page.deleteLater()
+        qapp.processEvents()
+
+
+def _make_minimal_pe64(payload: bytes) -> bytearray:
+    """Tạo header PE32+ AArch64 tối thiểu hợp lệ để kiểm thử so sánh .efi."""
+    import struct
+
+    buf = bytearray(0x200)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, 0x80)
+    buf[0x80:0x84] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, 0x84, 0xAA64, 1, 0, 0, 0, 0x20, 0)
+    struct.pack_into("<I", buf, 0x98 + 16, 0x1000)  # EntryPoint RVA
+    sec_off = 0x98 + 0x20
+    buf[sec_off : sec_off + 5] = b".text"
+    buf.extend(payload)
+    return buf
+
+
+def test_compare_abl_and_efisp_files_reports_exact_offsets_markers_and_fat(tmp_path: Path) -> None:
+    # 1. So sánh 2 tệp .efi giống nhau
+    efi_a = tmp_path / "ABL_original.efi"
+    efi_b = tmp_path / "efisp_fakelock_global.efi"
+    base_bytes = _make_minimal_pe64(
+        b"\x00" * 32 + b"is not allowed in Lock State\x00 androidboot.hwc=CN\x00" + b"\x00" * 64
+    )
+    efi_a.write_bytes(base_bytes)
+    efi_b.write_bytes(base_bytes)
+
+    same = abl_patcher.compare_abl_files(efi_a, efi_b)
+    assert same.identical is True
+    assert same.changed_bytes == 0
+    assert "AArch64" in same.file_a.pe_info
+    assert "[IDENTICAL]" in abl_patcher.format_abl_diff_report(same)
+
+    # 2. Thay đổi vùng byte + thêm dấu <!>global\0 để kiểm tra offset & marker diff
+    patched = bytearray(base_bytes)
+    cave_off = len(patched) - 16
+    patched[cave_off : cave_off + 10] = b"<!>global\x00"
+    efi_b.write_bytes(patched)
+
+    diff = abl_patcher.compare_abl_files(efi_a, efi_b)
+    assert diff.identical is False
+    assert diff.changed_bytes == 9  # 9 byte khác 0x00 (byte '\0' cuối trùng 0x00)
+    assert diff.total_diff_regions == 1
+    assert diff.diff_regions[0].offset == cave_off
+    assert "HWC Global cave" in diff.markers_only_b
+    report = abl_patcher.format_abl_diff_report(diff)
+    assert f"0x{cave_off:08X}" in report
+    assert "<!>global" in report
+
+    # 3. So sánh 2 ảnh phân vùng EFISP (FAT32) có tệp bootaa64.efi & androidboot.* khác nhau
+    fat_a = bytearray(2048)
+    fat_a[54:62] = b"FAT32   "
+    fat_a[510:512] = b"\x55\xAA"
+    fat_a[600:640] = b"bootaa64.efi\x00androidboot.hwc=CN\x00".ljust(40, b"\x00")
+    fat_b = bytearray(fat_a)
+    fat_b[600:640] = b"bootaa64.efi\x00androidboot.hwc=global\x00".ljust(40, b"\x00")
+    img_a = tmp_path / "efisp_cn.img"
+    img_b = tmp_path / "efisp_global.img"
+    img_a.write_bytes(fat_a)
+    img_b.write_bytes(fat_b)
+
+    efisp_diff = abl_patcher.compare_abl_files(img_a, img_b)
+    assert efisp_diff.file_a.detected_kind == "efisp_fat_img"
+    assert "FAT / EFISP" in efisp_diff.file_a.markers
+    assert "bootaa64.efi" in efisp_diff.file_a.efi_entries
+    assert "androidboot.hwc=CN" in efisp_diff.tokens_only_a
+    assert "androidboot.hwc=global" in efisp_diff.tokens_only_b
+
+
+def test_abl_patcher_compare_tab_presets_swap_and_render(qapp: QApplication, tmp_path: Path) -> None:
+    i18n = I18nManager(initial_lang="vi")
+    page = AblPatcherPage(i18n)
+    try:
+        page._out_dir_edit.setText(str(tmp_path))
+        page._apply_compare_preset("ABL.efi", "efisp_fakelock_global.efi")
+        assert page._cmp_a_edit.text().endswith("ABL.efi")
+        assert page._cmp_b_edit.text().endswith("efisp_fakelock_global.efi")
+
+        page._swap_compare_inputs()
+        assert page._cmp_a_edit.text().endswith("efisp_fakelock_global.efi")
+        assert page._cmp_b_edit.text().endswith("ABL.efi")
+
+        f_a = tmp_path / "ABL.efi"
+        f_b = tmp_path / "efisp_fakelock_global.efi"
+        f_a.write_bytes(_make_minimal_pe64(b"AAAA"))
+        f_b.write_bytes(_make_minimal_pe64(b"AABB"))
+        page._last_compare_result = abl_patcher.compare_abl_files(f_a, f_b)
+        page._render_compare_result()
+        assert page._cmp_table.rowCount() == 7
+        assert "2" in page._cmp_status_pill._text
+        assert "0x00000202" in page._cmp_diff_view.toPlainText()
     finally:
         page.close()
         page.deleteLater()

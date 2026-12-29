@@ -103,7 +103,7 @@ PAGE_SEARCH_KEYWORDS: Tuple[str, ...] = (
     # 7: PAGE_VENDOR_BOOT
     "vendor_boot vendor boot noavb no-avb avb avb0 dm-verity verity fstab patch ramdisk lz4 diff va",
     # 8: PAGE_ABL_PATCHER
-    "abl superfastboot efisp fakelock hwc global extractfv patch_abl genfw linuxloader uefi qualcomm elf_inject",
+    "abl superfastboot efisp fakelock hwc global extractfv patch_abl genfw linuxloader uefi qualcomm elf_inject compare diff so sanh",
     # 9: PAGE_TOOLKIT
     "k100 k100pm pro max tool toolkit unlock bootloader root kernelsu magisk apk zip module mo khoa",
     # 10: PAGE_TERMINAL

@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -815,6 +816,307 @@ def run_abl_pipeline(
         outputs=scan_abl_outputs(out_dir),
         patch_log_path=patch_log_path if patch_log_path.is_file() else None,
     )
+
+
+@dataclass
+class AblDiffRegion:
+    """Một vùng byte liên tiếp khác nhau giữa hai tệp ABL / EFISP."""
+
+    offset: int
+    length: int
+    bytes_a: bytes
+    bytes_b: bytes
+
+
+@dataclass
+class AblFileSummary:
+    """Bản tóm tắt cấu trúc nhị phân của một tệp ABL hoặc EFISP phục vụ so sánh."""
+
+    path: Path
+    size_bytes: int
+    sha256: str
+    detected_kind: str  # "pe_efi", "abl_fv_img", "efisp_fat_img", "elf_raw", "unknown"
+    pe_info: str = ""
+    markers: List[str] = field(default_factory=list)
+    cmdline_tokens: List[str] = field(default_factory=list)
+    efi_entries: List[str] = field(default_factory=list)
+
+
+@dataclass
+class AblCompareResult:
+    """Kết quả đối chiếu chi tiết giữa hai tệp ABL / EFISP."""
+
+    file_a: AblFileSummary
+    file_b: AblFileSummary
+    identical: bool
+    size_delta: int
+    changed_bytes: int
+    diff_regions: List[AblDiffRegion] = field(default_factory=list)
+    total_diff_regions: int = 0
+    markers_only_a: List[str] = field(default_factory=list)
+    markers_only_b: List[str] = field(default_factory=list)
+    tokens_only_a: List[str] = field(default_factory=list)
+    tokens_only_b: List[str] = field(default_factory=list)
+
+
+_COMPARE_CHUNK_SIZE = 4096
+_MAX_DIFF_REGIONS = 64
+_DIFF_PREVIEW_BYTES = 16
+_CMDLINE_TOKEN_RE = re.compile(rb"androidboot\.[A-Za-z0-9_.-]{1,48}(?:=[A-Za-z0-9_.,:/-]{0,48})?")
+_EFI_NAME_RE = re.compile(rb"[A-Za-z0-9_.-]{2,48}\.efi", re.IGNORECASE)
+_COMPARE_MARKER_CHECKS: Tuple[Tuple[bytes, str], ...] = (
+    (b"_FVH", "UEFI _FVH"),
+    (b"is not allowed in Lock State", "BootState anchor"),
+    (b"androidboot.vbmeta.device_state", "vbmeta.device_state"),
+    (b"Orange State", "Orange State warning"),
+    (b" androidboot.hwc=", "androidboot.hwc="),
+    (b"<!>global\x00", "HWC Global cave"),
+    (LOADER_PLACEHOLDER_MARKER, "ABL_PLACEHOLDER!"),
+    (b"flashing unlock", "SuperFastboot / Fastboot"),
+)
+
+
+def _safe_ascii_preview(chunk: bytes) -> str:
+    return "".join(chr(b) if 32 <= b <= 126 else "." for b in chunk)
+
+
+def _parse_pe_summary(data: bytes) -> str:
+    """Đọc nhanh header PE32+ (kiến trúc, entry point và danh sách section) không cần thư viện ngoài."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        return ""
+    pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe_offset + 24 > len(data) or data[pe_offset : pe_offset + 4] != b"PE\x00\x00":
+        return ""
+    machine, num_sections, _, _, _, opt_size, _ = struct.unpack_from("<HHIIIHH", data, pe_offset + 4)
+    arch_map = {0xAA64: "AArch64", 0x01C4: "ARMv7", 0x8664: "x86_64", 0x014C: "x86"}
+    arch = arch_map.get(machine, f"0x{machine:04X}")
+    entry_rva = 0
+    if opt_size >= 20 and pe_offset + 24 + 20 <= len(data):
+        entry_rva = struct.unpack_from("<I", data, pe_offset + 24 + 16)[0]
+    sec_start = pe_offset + 24 + opt_size
+    sec_names: List[str] = []
+    for idx in range(min(num_sections, 16)):
+        off = sec_start + idx * 40
+        if off + 8 > len(data):
+            break
+        raw_name = data[off : off + 8].split(b"\x00", 1)[0].decode("ascii", errors="ignore").strip()
+        if raw_name:
+            sec_names.append(raw_name)
+    sec_text = f" ({', '.join(sec_names)})" if sec_names else ""
+    return f"{arch} · EP 0x{entry_rva:X} · {num_sections} sec{sec_text}"
+
+
+def _detect_fat_efisp(data: bytes) -> bool:
+    """Nhận diện ảnh phân vùng FAT12/16/32 (EFISP) qua boot sector hoặc chữ ký FAT."""
+    if len(data) < 512:
+        return False
+    has_boot_sig = data[510:512] == b"\x55\xAA"
+    fat_markers = (data[54:62], data[82:90])
+    if any(m.startswith((b"FAT12", b"FAT16", b"FAT32")) for m in fat_markers):
+        return True
+    return has_boot_sig and (b"FAT32" in data[:1024] or b"FAT16" in data[:1024] or b"EFI" in data[:4096])
+
+
+def _summarize_abl_or_efisp_bytes(path: Path, data: bytes) -> AblFileSummary:
+    sha_full = hashlib.sha256(data).hexdigest().upper()
+    pe_info = _parse_pe_summary(data)
+    is_fat = _detect_fat_efisp(data)
+
+    if pe_info:
+        kind = "pe_efi"
+    elif is_fat:
+        kind = "efisp_fat_img"
+    elif b"_FVH" in data:
+        kind = "abl_fv_img"
+    elif data[:4] == b"\x7fELF":
+        kind = "elf_raw"
+    else:
+        kind = "unknown"
+
+    markers: List[str] = []
+    if pe_info:
+        markers.append("PE32+ UEFI")
+    if is_fat:
+        markers.append("FAT / EFISP")
+    for needle, label in _COMPARE_MARKER_CHECKS:
+        if needle in data:
+            markers.append(label)
+
+    tokens = sorted({m.group(0).decode("ascii", errors="ignore") for m in _CMDLINE_TOKEN_RE.finditer(data)})
+    efi_entries = sorted({m.group(0).decode("ascii", errors="ignore") for m in _EFI_NAME_RE.finditer(data)})
+
+    return AblFileSummary(
+        path=path,
+        size_bytes=len(data),
+        sha256=sha_full,
+        detected_kind=kind,
+        pe_info=pe_info,
+        markers=markers,
+        cmdline_tokens=tokens,
+        efi_entries=efi_entries,
+    )
+
+
+def _scan_byte_diff_regions(
+    data_a: bytes,
+    data_b: bytes,
+    max_regions: int = _MAX_DIFF_REGIONS,
+) -> Tuple[int, int, List[AblDiffRegion]]:
+    """Quét nhanh theo khối 4 KB để đếm byte khác biệt và gom các vùng offset liên tiếp."""
+    common_len = min(len(data_a), len(data_b))
+    changed_bytes = abs(len(data_b) - len(data_a))
+    regions: List[AblDiffRegion] = []
+    total_regions = 0
+
+    in_diff = False
+    region_start = 0
+
+    def _close_region(end_offset: int) -> None:
+        nonlocal total_regions
+        total_regions += 1
+        if len(regions) < max_regions:
+            length = end_offset - region_start
+            preview_end = min(end_offset, region_start + _DIFF_PREVIEW_BYTES)
+            regions.append(
+                AblDiffRegion(
+                    offset=region_start,
+                    length=length,
+                    bytes_a=data_a[region_start:preview_end],
+                    bytes_b=data_b[region_start:preview_end],
+                )
+            )
+
+    for chunk_start in range(0, common_len, _COMPARE_CHUNK_SIZE):
+        chunk_end = min(chunk_start + _COMPARE_CHUNK_SIZE, common_len)
+        if data_a[chunk_start:chunk_end] == data_b[chunk_start:chunk_end]:
+            if in_diff:
+                _close_region(chunk_start)
+                in_diff = False
+            continue
+        for pos in range(chunk_start, chunk_end):
+            if data_a[pos] != data_b[pos]:
+                changed_bytes += 1
+                if not in_diff:
+                    region_start = pos
+                    in_diff = True
+            elif in_diff:
+                _close_region(pos)
+                in_diff = False
+
+    if in_diff:
+        _close_region(common_len)
+
+    return changed_bytes, total_regions, regions
+
+
+def compare_abl_files(path_a: Path, path_b: Path) -> AblCompareResult:
+    """So sánh toàn diện 2 tệp ABL / EFISP (SHA-256, PE32+/FAT, cờ patch, chuỗi androidboot và offset byte)."""
+    if not path_a.is_file():
+        raise FileNotFoundError(f"File A not found: {path_a}")
+    if not path_b.is_file():
+        raise FileNotFoundError(f"File B not found: {path_b}")
+
+    data_a = path_a.read_bytes()
+    data_b = path_b.read_bytes()
+    summary_a = _summarize_abl_or_efisp_bytes(path_a, data_a)
+    summary_b = _summarize_abl_or_efisp_bytes(path_b, data_b)
+    size_delta = len(data_b) - len(data_a)
+
+    if data_a == data_b:
+        return AblCompareResult(
+            file_a=summary_a,
+            file_b=summary_b,
+            identical=True,
+            size_delta=0,
+            changed_bytes=0,
+        )
+
+    changed_bytes, total_regions, regions = _scan_byte_diff_regions(data_a, data_b)
+    set_markers_a, set_markers_b = set(summary_a.markers), set(summary_b.markers)
+    set_tokens_a, set_tokens_b = set(summary_a.cmdline_tokens), set(summary_b.cmdline_tokens)
+    markers_only_a = [m for m in summary_a.markers if m not in set_markers_b]
+    markers_only_b = [m for m in summary_b.markers if m not in set_markers_a]
+    tokens_only_a = sorted(set_tokens_a - set_tokens_b)
+    tokens_only_b = sorted(set_tokens_b - set_tokens_a)
+
+    return AblCompareResult(
+        file_a=summary_a,
+        file_b=summary_b,
+        identical=False,
+        size_delta=size_delta,
+        changed_bytes=changed_bytes,
+        diff_regions=regions,
+        total_diff_regions=total_regions,
+        markers_only_a=markers_only_a,
+        markers_only_b=markers_only_b,
+        tokens_only_a=tokens_only_a,
+        tokens_only_b=tokens_only_b,
+    )
+
+
+def format_abl_diff_report(result: AblCompareResult) -> str:
+    """Định dạng báo cáo đối chiếu byte & chuỗi dạng monospace gọn để hiển thị trên UI."""
+    lines: List[str] = []
+    if result.identical:
+        lines.append(f"[IDENTICAL] SHA-256 = {result.file_a.sha256}")
+        return "\n".join(lines)
+
+    delta_sign = "+" if result.size_delta > 0 else ""
+    lines.append(
+        f"Changed bytes: {result.changed_bytes:,} | Size delta (B - A): {delta_sign}{result.size_delta:,} B "
+        f"| Modified regions: {result.total_diff_regions}"
+    )
+
+    if result.markers_only_a or result.markers_only_b:
+        lines.append("")
+        lines.append("=== Marker Differences ===")
+        for item in result.markers_only_a:
+            lines.append(f"  - [A only] {item}")
+        for item in result.markers_only_b:
+            lines.append(f"  + [B only] {item}")
+
+    if result.tokens_only_a or result.tokens_only_b:
+        lines.append("")
+        lines.append("=== androidboot.* String Differences ===")
+        for tok in result.tokens_only_a[:30]:
+            lines.append(f"  - {tok}")
+        for tok in result.tokens_only_b[:30]:
+            lines.append(f"  + {tok}")
+
+    if result.file_a.efi_entries or result.file_b.efi_entries:
+        set_a, set_b = set(result.file_a.efi_entries), set(result.file_b.efi_entries)
+        if set_a != set_b:
+            lines.append("")
+            lines.append("=== Embedded .efi Name Differences ===")
+            for name in sorted(set_a - set_b):
+                lines.append(f"  - {name}")
+            for name in sorted(set_b - set_a):
+                lines.append(f"  + {name}")
+
+    if result.diff_regions:
+        lines.append("")
+        shown = len(result.diff_regions)
+        suffix = f" (showing first {shown}/{result.total_diff_regions})" if result.total_diff_regions > shown else ""
+        lines.append(f"=== Modified Byte Offsets{suffix} ===")
+        for region in result.diff_regions:
+            hex_a = region.bytes_a.hex(" ").upper()
+            hex_b = region.bytes_b.hex(" ").upper()
+            ellipsis = " ..." if region.length > len(region.bytes_a) else ""
+            ascii_a = _safe_ascii_preview(region.bytes_a)
+            ascii_b = _safe_ascii_preview(region.bytes_b)
+            lines.append(
+                f"  0x{region.offset:08X} (+{region.length} B): {hex_a}{ellipsis}  ->  {hex_b}{ellipsis}"
+            )
+            if ascii_a.strip(".") or ascii_b.strip("."):
+                lines.append(f"               ASCII: \"{ascii_a}\"  ->  \"{ascii_b}\"")
+
+    if result.size_delta != 0:
+        min_len = min(result.file_a.size_bytes, result.file_b.size_bytes)
+        extra_owner = "B" if result.size_delta > 0 else "A"
+        lines.append("")
+        lines.append(f"=== Trailing Bytes ===\n  File {extra_owner} has {abs(result.size_delta):,} extra byte(s) starting at 0x{min_len:08X}")
+
+    return "\n".join(lines)
 
 
 class AblTaskWorker(QThread):

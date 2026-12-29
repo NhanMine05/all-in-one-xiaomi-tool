@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from core.abl_patcher import (
     STEP_IDS,
+    AblCompareResult,
     AblInputDiagnostic,
     AblOutputArtifact,
     AblPatchLogSummary,
@@ -44,6 +45,8 @@ from core.abl_patcher import (
     AblTaskWorker,
     check_abl_environment,
     clean_abl_outputs,
+    compare_abl_files,
+    format_abl_diff_report,
     get_abl_vendor_dir,
     get_default_abl_output_dir,
     inspect_abl_input,
@@ -235,6 +238,7 @@ class AblPatcherPage(QWidget):
         self._last_elapsed_ms: int = 0
         self._last_patch_log_path: Optional[Path] = None
         self._last_outputs: List[AblOutputArtifact] = []
+        self._last_compare_result: Optional[AblCompareResult] = None
         self._cleanup_artifacts: List[AblOutputArtifact] = []
 
         root = QVBoxLayout(self)
@@ -249,6 +253,7 @@ class AblPatcherPage(QWidget):
         self._tabs = QTabWidget()
         self._tabs.addTab(self._build_pipeline_tab(), "")
         self._tabs.addTab(self._build_individual_tools_tab(), "")
+        self._tabs.addTab(self._build_compare_tab(), "")
         self._tabs.addTab(self._build_cleanup_tab(), "")
         self._tabs.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self._tabs, 1)
@@ -551,6 +556,84 @@ class AblPatcherPage(QWidget):
         layout.addStretch(1)
         return self._wrap_scroll(inner)
 
+    def _build_compare_tab(self) -> QWidget:
+        """Tab 3: So sánh đối chiếu 2 tệp ABL / EFISP (SHA-256, PE32+/FAT, cờ patch và offset byte)."""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+
+        out_base = get_default_abl_output_dir()
+        picker_panel = QFrame()
+        picker_panel.setProperty("panel", True)
+        p_lay = QVBoxLayout(picker_panel)
+        p_lay.setContentsMargins(14, 10, 14, 10)
+        p_lay.setSpacing(8)
+
+        row_a, self._cmp_a_lbl, self._cmp_a_edit, btn_a = self._make_picker_row(
+            str(out_base / "ABL_original.efi"), file_filter=INPUT_FILE_FILTER
+        )
+        row_b, self._cmp_b_lbl, self._cmp_b_edit, btn_b = self._make_picker_row(
+            str(out_base / "efisp_fakelock_global.efi"), file_filter=INPUT_FILE_FILTER
+        )
+        self._tool_browse_btns.extend((btn_a, btn_b))
+        p_lay.addLayout(row_a)
+        p_lay.addLayout(row_b)
+
+        # Hàng chọn nhanh các cặp tệp ABL / EFISP thường đối chiếu trong thư mục xuất
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(6)
+        self._cmp_preset_lbl = QLabel()
+        self._cmp_preset_lbl.setProperty("role", "muted")
+        preset_row.addWidget(self._cmp_preset_lbl)
+        self._cmp_preset_orig_abl = QPushButton("ABL_original ↔ ABL")
+        self._cmp_preset_abl_efisp = QPushButton("ABL ↔ efisp_fakelock_global")
+        self._cmp_preset_abl_sfb = QPushButton("ABL ↔ SuperFastboot")
+        for btn, pair in (
+            (self._cmp_preset_orig_abl, ("ABL_original.efi", "ABL.efi")),
+            (self._cmp_preset_abl_efisp, ("ABL.efi", "efisp_fakelock_global.efi")),
+            (self._cmp_preset_abl_sfb, ("ABL.efi", "ABL_with_superfastboot.efi")),
+        ):
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _checked=False, p=pair: self._apply_compare_preset(p[0], p[1]))
+            preset_row.addWidget(btn)
+        preset_row.addStretch(1)
+        p_lay.addLayout(preset_row)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(8)
+        self._cmp_run_btn = self._make_primary_btn(self.run_compare)
+        set_themed_icon(self._cmp_run_btn, "git_compare", "accent_on", size=14)
+        self._cmp_swap_btn = QPushButton()
+        self._cmp_swap_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_themed_icon(self._cmp_swap_btn, "refresh", "text_primary", size=14)
+        self._cmp_swap_btn.clicked.connect(self._swap_compare_inputs)
+        self._cmp_status_pill = StatusPill()
+        act_row.addWidget(self._cmp_run_btn)
+        act_row.addWidget(self._cmp_swap_btn)
+        act_row.addStretch(1)
+        act_row.addWidget(self._cmp_status_pill)
+        p_lay.addLayout(act_row)
+        layout.addWidget(picker_panel)
+
+        self._cmp_table = QTableWidget(0, 3)
+        self._cmp_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._cmp_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._cmp_table.verticalHeader().setVisible(False)
+        self._cmp_table.setMinimumHeight(140)
+        self._cmp_table.setMaximumHeight(210)
+        cmp_hdr = self._cmp_table.horizontalHeader()
+        cmp_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        cmp_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        cmp_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._cmp_table)
+
+        self._cmp_diff_view = QPlainTextEdit()
+        self._cmp_diff_view.setReadOnly(True)
+        self._cmp_diff_view.setProperty("role", "mono")
+        layout.addWidget(self._cmp_diff_view, 1)
+        return tab
+
     def _build_cleanup_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
@@ -629,7 +712,8 @@ class AblPatcherPage(QWidget):
         )
         self._tabs.setTabText(0, translate("abl_patcher.tab_pipeline"))
         self._tabs.setTabText(1, translate("abl_patcher.tab_tools"))
-        self._tabs.setTabText(2, translate("abl_patcher.tab_cleanup"))
+        self._tabs.setTabText(2, translate("abl_patcher.tab_compare"))
+        self._tabs.setTabText(3, translate("abl_patcher.tab_cleanup"))
 
         self._dropzone.retranslate()
         if self._last_diag is not None:
@@ -702,7 +786,23 @@ class AblPatcherPage(QWidget):
         for btn in self._tool_browse_btns:
             btn.setText(browse_text)
 
-        # Tab 3: Dọn tệp xuất
+        # Tab 3: So sánh ABL / EFISP
+        self._cmp_a_lbl.setText(translate("abl_patcher.cmp_file_a"))
+        self._cmp_b_lbl.setText(translate("abl_patcher.cmp_file_b"))
+        self._cmp_preset_lbl.setText(translate("abl_patcher.cmp_presets"))
+        self._cmp_run_btn.setText(escape_btn_text(translate("abl_patcher.cmp_run_btn")))
+        self._cmp_swap_btn.setText(escape_btn_text(translate("abl_patcher.cmp_swap_btn")))
+        self._cmp_table.setHorizontalHeaderLabels(
+            [
+                translate("abl_patcher.cmp_col_field"),
+                translate("abl_patcher.cmp_col_a"),
+                translate("abl_patcher.cmp_col_b"),
+            ]
+        )
+        self._cmp_diff_view.setPlaceholderText(translate("abl_patcher.cmp_placeholder"))
+        self._render_compare_result()
+
+        # Tab 4: Dọn tệp xuất
         self._cleanup_desc_lbl.setText(translate("abl_patcher.cleanup_desc"))
         self._cleanup_table.setHorizontalHeaderLabels(
             [
@@ -793,7 +893,7 @@ class AblPatcherPage(QWidget):
     def _set_busy(self, busy: bool) -> None:
         self._run_btn.setEnabled(not busy)
         self._stop_btn.setVisible(busy)
-        for btn in (self._t1_run_btn, self._t2_run_btn, self._t3_run_btn, self._t4_run_btn):
+        for btn in (self._t1_run_btn, self._t2_run_btn, self._t3_run_btn, self._t4_run_btn, self._cmp_run_btn):
             btn.setEnabled(not busy)
 
     def _start_worker(self, task_fn, on_finished) -> None:
@@ -1008,11 +1108,114 @@ class AblPatcherPage(QWidget):
         self._start_worker(_task, _done)
 
     # ------------------------------------------------------------------
-    # Hành động Tab 3: Dọn tệp xuất an toàn
+    # Hành động Tab 3: So sánh tệp ABL / EFISP
+    # ------------------------------------------------------------------
+
+    def _apply_compare_preset(self, name_a: str, name_b: str) -> None:
+        base = self._current_output_dir()
+        self._cmp_a_edit.setText(str(base / name_a))
+        self._cmp_b_edit.setText(str(base / name_b))
+
+    def _swap_compare_inputs(self) -> None:
+        val_a, val_b = self._cmp_a_edit.text(), self._cmp_b_edit.text()
+        self._cmp_a_edit.setText(val_b)
+        self._cmp_b_edit.setText(val_a)
+
+    def run_compare(self) -> None:
+        """So sánh 2 tệp ABL / EFISP trên luồng nền để không làm đơ giao diện khi tệp lớn."""
+        path_a = Path(self._cmp_a_edit.text().strip())
+        path_b = Path(self._cmp_b_edit.text().strip())
+        if not path_a.is_file() or not path_b.is_file():
+            QMessageBox.warning(self, self.i18n.t("common.warning"), self.i18n.t("abl_patcher.cmp_err_missing"))
+            return
+
+        def _task(log_cb, _step_cb, _cancel_check) -> AblCompareResult:
+            log_cb("INFO", f"Comparing {path_a.name} <-> {path_b.name}...")
+            result = compare_abl_files(path_a, path_b)
+            log_cb(
+                "OK",
+                "Files are 100% identical."
+                if result.identical
+                else f"Diff: {result.changed_bytes:,} byte(s) across {result.total_diff_regions} region(s).",
+            )
+            return result
+
+        def _done(result: AblCompareResult) -> None:
+            self._set_busy(False)
+            self._last_compare_result = result
+            self._render_compare_result()
+
+        self._start_worker(_task, _done)
+
+    def _render_compare_result(self) -> None:
+        translate = self.i18n.t
+        result = self._last_compare_result
+        if result is None:
+            self._cmp_status_pill.set_state(translate("abl_patcher.cmp_idle"), "neutral", "git_compare")
+            return
+
+        if result.identical:
+            self._cmp_status_pill.set_state(translate("abl_patcher.cmp_identical"), "success", "check_circle")
+        else:
+            self._cmp_status_pill.set_state(
+                translate(
+                    "abl_patcher.cmp_different",
+                    bytes=f"{result.changed_bytes:,}",
+                    regions=result.total_diff_regions,
+                ),
+                "warning",
+                "alert_triangle",
+            )
+
+        kind_keys = {
+            "pe_efi": "abl_patcher.kind_pe",
+            "abl_fv_img": "abl_patcher.kind_fv",
+            "efisp_fat_img": "abl_patcher.kind_efisp",
+            "elf_raw": "abl_patcher.kind_elf",
+        }
+        kind_a = translate(kind_keys.get(result.file_a.detected_kind, "abl_patcher.kind_unknown"))
+        kind_b = translate(kind_keys.get(result.file_b.detected_kind, "abl_patcher.kind_unknown"))
+        delta_txt = (
+            ""
+            if result.size_delta == 0
+            else f" ({'+' if result.size_delta > 0 else ''}{result.size_delta:,} B)"
+        )
+
+        rows = [
+            (translate("abl_patcher.cmp_row_name"), result.file_a.path.name, result.file_b.path.name),
+            (translate("abl_patcher.cmp_row_kind"), kind_a, kind_b),
+            (
+                translate("abl_patcher.cmp_row_size"),
+                f"{format_bytes(result.file_a.size_bytes)} ({result.file_a.size_bytes:,} B)",
+                f"{format_bytes(result.file_b.size_bytes)} ({result.file_b.size_bytes:,} B){delta_txt}",
+            ),
+            ("SHA-256", result.file_a.sha256[:16], result.file_b.sha256[:16]),
+            ("PE32+ Header", result.file_a.pe_info or "—", result.file_b.pe_info or "—"),
+            (
+                translate("abl_patcher.cmp_row_markers"),
+                ", ".join(result.file_a.markers) or "—",
+                ", ".join(result.file_b.markers) or "—",
+            ),
+            (
+                translate("abl_patcher.cmp_row_efi"),
+                ", ".join(result.file_a.efi_entries[:6]) or "—",
+                ", ".join(result.file_b.efi_entries[:6]) or "—",
+            ),
+        ]
+        self._cmp_table.setRowCount(len(rows))
+        for r_idx, (field_name, val_a, val_b) in enumerate(rows):
+            self._cmp_table.setItem(r_idx, 0, QTableWidgetItem(field_name))
+            self._cmp_table.setItem(r_idx, 1, QTableWidgetItem(val_a))
+            self._cmp_table.setItem(r_idx, 2, QTableWidgetItem(val_b))
+
+        self._cmp_diff_view.setPlainText(format_abl_diff_report(result))
+
+    # ------------------------------------------------------------------
+    # Hành động Tab 4: Dọn tệp xuất an toàn
     # ------------------------------------------------------------------
 
     def _on_tab_changed(self, idx: int) -> None:
-        if idx == 2:
+        if idx == 3:
             self._refresh_cleanup_table()
 
     def _refresh_cleanup_table(self) -> None:
