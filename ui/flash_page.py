@@ -673,9 +673,12 @@ class FlashPage(QWidget):
             if self._plan.conversion_mode == ConversionMode.HYBRID_FASTBOOTD
             else "MiFlash super.img"
         )
+        codename_display = self._plan.codename or translate("common.unknown")
+        if self._plan.rom_region:
+            codename_display = f"{codename_display} [{self._plan.rom_region}]"
         summary_text = translate(
             "flash.rom_summary",
-            codename=self._plan.codename or translate("common.unknown"),
+            codename=codename_display,
             mode=mode_label,
             steps=len(self._plan.steps),
         )

@@ -132,10 +132,13 @@ def _build_metadata_panel(page: ConvertPage) -> QFrame:
     set_themed_pixmap(meta_icon, "layers", "accent", size=16)
     page._meta_title_lbl = QLabel()
     page._meta_title_lbl.setProperty("role", "sectionTitle")
+    page._region_pill = StatusPill("", "info", "info")
+    page._region_pill.setVisible(False)
     page._inspect_pill = StatusPill("", "neutral", "info")
     page._inspect_pill.setVisible(False)
     header_row.addWidget(meta_icon)
     header_row.addWidget(page._meta_title_lbl, 1)
+    header_row.addWidget(page._region_pill)
     header_row.addWidget(page._inspect_pill)
     panel_layout.addLayout(header_row)
 

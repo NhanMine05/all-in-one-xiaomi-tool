@@ -654,6 +654,7 @@ class ConversionWorker(QThread):
             logical_partitions=selected_logical,
             rom_version=rom.miui_or_hyperos_version,
             android_version=rom.android_version,
+            rom_region=rom.rom_region,
         )
         self.log_message.emit(
             "OK",

@@ -538,6 +538,7 @@ def write_conversion_scripts(
     logical_partitions: Sequence[str],
     rom_version: str = "",
     android_version: str = "",
+    rom_region: str = "",
 ) -> Dict[str, Path]:
     """Write safe .bat (Windows) and .sh (Linux) flash scripts + rom_manifest.json (NEVER lock scripts)."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -602,6 +603,7 @@ def write_conversion_scripts(
         "codename": codename,
         "allowed_codenames": list(allowed_codenames) or ([codename] if codename else []),
         "rom_version": rom_version,
+        "rom_region": rom_region,
         "android_version": android_version,
         "conversion_mode": mode.value,
         "physical_partitions": order_physical_partitions(physical_partitions),

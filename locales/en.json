@@ -133,6 +133,7 @@
     "meta_section": "ROM Metadata",
     "meta_codename": "Codename (pre-device)",
     "meta_version": "HyperOS / MIUI Version",
+    "region_badge": "Region: {region}",
     "meta_android": "Android / SDK",
     "meta_patch": "Security Patch",
     "meta_group": "Dynamic Group",

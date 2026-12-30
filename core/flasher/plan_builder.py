@@ -22,6 +22,7 @@ from core.models import (
     FlashStep,
     normalize_partition_base_name,
 )
+from core.rom_inspector import detect_rom_region
 from core.script_generator import (
     DATA_WIPE_PARTITIONS,
     FORBIDDEN_LOCK_PATTERNS,
@@ -46,20 +47,28 @@ def _load_rom_manifest(
     manifest_path: Path,
     images_dir: Path,
     warnings: List[str],
-) -> Tuple[str, List[str], ConversionMode, List[str], List[str]]:
+) -> Tuple[str, List[str], ConversionMode, List[str], List[str], str]:
     """Đọc siêu dữ liệu từ rom_manifest.json do ứng dụng tự sinh ra (nếu tồn tại)."""
     codename = ""
     allowed_codenames: List[str] = []
     mode = ConversionMode.HYBRID_FASTBOOTD
     physical_parts: List[str] = []
     logical_parts: List[str] = []
+    rom_region = ""
 
     if not manifest_path.is_file():
-        return codename, allowed_codenames, mode, physical_parts, logical_parts
+        return codename, allowed_codenames, mode, physical_parts, logical_parts, rom_region
 
     try:
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
         codename = str(manifest_data.get("codename", "")).strip()
+        rom_region = str(manifest_data.get("rom_region", "")).strip()
+        if not rom_region:
+            rom_region, _ = detect_rom_region(
+                version=str(manifest_data.get("rom_version", "")),
+                filename=manifest_path.parent.name,
+                codename=codename,
+            )
         allowed_codenames = [
             str(code).strip() for code in manifest_data.get("allowed_codenames", []) if str(code).strip()
         ]
@@ -86,7 +95,7 @@ def _load_rom_manifest(
     except Exception as exc:
         warnings.append(f"Could not parse rom_manifest.json ({exc}); scanning folder instead.")
 
-    return codename, allowed_codenames, mode, physical_parts, logical_parts
+    return codename, allowed_codenames, mode, physical_parts, logical_parts, rom_region
 
 
 def _extract_codenames_from_folder_scripts(rom_dir: Path) -> Tuple[str, List[str]]:
@@ -211,7 +220,7 @@ def inspect_fastboot_rom_folder(
         normalize_partition_base_name(name) for name in (skip_partitions or []) if name and name.strip()
     }
 
-    codename, allowed_codenames, mode, physical_parts, logical_parts = _load_rom_manifest(
+    codename, allowed_codenames, mode, physical_parts, logical_parts, rom_region = _load_rom_manifest(
         rom_dir / "rom_manifest.json",
         images_dir,
         warnings,
@@ -235,6 +244,9 @@ def inspect_fastboot_rom_folder(
             mode = bat_mode
         elif not official_script_steps:
             mode, physical_parts, logical_parts = _scan_images_fallback(images_dir)
+
+    if not rom_region:
+        rom_region, _ = detect_rom_region(filename=rom_dir.name, codename=codename)
 
     steps: List[FlashStep] = []
     step_index = 0
@@ -293,6 +305,7 @@ def inspect_fastboot_rom_folder(
             warnings=warnings,
             skipped_by_option=skipped_by_option,
             auto_reboot=auto_reboot,
+            rom_region=rom_region,
         )
 
     # Tách phân vùng vật lý theo đúng thứ tự chuẩn của Xiaomi: firmware trước -> super/logical -> wipe -> boot/vbmeta
@@ -432,6 +445,7 @@ def inspect_fastboot_rom_folder(
         warnings=warnings,
         skipped_by_option=skipped_by_option,
         auto_reboot=auto_reboot,
+        rom_region=rom_region,
     )
 
 

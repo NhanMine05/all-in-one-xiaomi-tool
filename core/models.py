@@ -49,6 +49,7 @@ SDK_TO_ANDROID_VERSION: Dict[str, str] = {
     "34": "14",
     "35": "15",
     "36": "16",
+    "37": "17",
 }
 
 DEFAULT_SUPER_METADATA_SIZE = 65536
@@ -311,6 +312,9 @@ class RomInfo:
     security_patch: str = ""
     post_build: str = ""
     ota_type: str = ""
+    rom_region: str = ""
+    rom_region_slug: str = ""
+    build_variant: str = ""
     payload_size_bytes: int = 0
     payload_properties: Dict[str, str] = field(default_factory=dict)
     dynamic_info: DynamicPartitionInfo = field(default_factory=DynamicPartitionInfo)
@@ -445,3 +449,4 @@ class FlashPlan:
     warnings: List[str] = field(default_factory=list)
     skipped_by_option: List[str] = field(default_factory=list)
     auto_reboot: bool = True
+    rom_region: str = ""

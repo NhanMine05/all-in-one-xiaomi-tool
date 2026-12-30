@@ -133,6 +133,7 @@
     "meta_section": "Thông tin ROM",
     "meta_codename": "Mã máy (pre-device)",
     "meta_version": "Phiên bản HyperOS / MIUI",
+    "region_badge": "Khu vực: {region}",
     "meta_android": "Android / SDK",
     "meta_patch": "Bản vá bảo mật",
     "meta_group": "Nhóm phân vùng động",

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
@@ -39,7 +38,7 @@ from core.models import (
     parse_size_bytes,
     parse_strict_super_size,
 )
-from core.rom_inspector import RomInspectorWorker
+from core.rom_inspector import RomInspectorWorker, build_fastboot_rom_name
 from core.tool_manager import ToolManager
 from ui.convert_panels import build_convert_page_layout
 from ui.theme import TOKENS as T
@@ -204,6 +203,7 @@ class ConvertPage(QWidget):
             self._status_lbl.setText(translate("convert.status_idle"))
         else:
             self._meta_vals["vab"].setText(self._format_vab_status(self._rom_info))
+            self._refresh_region_pill(self._rom_info)
             if not self._is_converting():
                 self._status_lbl.setText(
                     translate(
@@ -250,6 +250,7 @@ class ConvertPage(QWidget):
         zip_path = Path(zip_path_str)
         self._error_banner.setVisible(False)
         self._set_post_actions_visible(False)
+        self._region_pill.setVisible(False)
         self._inspect_pill.set_state(self.i18n.t("common.loading"), "accent", "refresh")
         self._inspect_pill.setVisible(True)
         self._status_lbl.setText(self.i18n.t("convert.inspecting"))
@@ -264,6 +265,16 @@ class ConvertPage(QWidget):
         self._inspect_worker = worker
         worker.start()
 
+    def _refresh_region_pill(self, info: RomInfo) -> None:
+        """Hiển thị huy hiệu vùng ROM (China / Global / EEA / ...) ngay trên thẻ thông tin ROM."""
+        region = info.rom_region
+        if not region:
+            self._region_pill.setVisible(False)
+            return
+        variant = "warning" if region == "China" else ("accent" if region == "Global" else "info")
+        self._region_pill.set_state(self.i18n.t("convert.region_badge", region=region), variant, "info")
+        self._region_pill.setVisible(True)
+
     def _on_inspect_ok(self, info: RomInfo) -> None:
         """Đổ dữ liệu metadata, tự gợi ý thông số super/thư mục xuất và nạp bảng phân vùng."""
         self._rom_info = info
@@ -272,6 +283,7 @@ class ConvertPage(QWidget):
         self._pct_lbl.setText("0%")
         self._drop_zone.set_loaded_file(info.zip_path, info.zip_size_bytes)
         self._inspect_pill.set_state(self.i18n.t("common.ready"), "success", "check_circle")
+        self._refresh_region_pill(info)
         self._error_banner.setVisible(False)
 
         # Đổ thông tin metadata lên lưới 6 ô
@@ -301,15 +313,12 @@ class ConvertPage(QWidget):
                 str(info.dynamic_info.group_size + DEFAULT_SUPER_GROUP_OVERHEAD)
             )
 
-        # Gợi ý tên thư mục đích an toàn (loại bỏ ký tự đặc biệt)
+        # Gợi ý tên thư mục / gói Fastboot ROM sạch (kèm vùng + bản ROM, không có ngày tháng hay mã băm)
         base_output_dir = Path(
             self.config_store.settings.default_output_dir
             or (info.zip_path.parent / "fastboot_output")
         )
-        safe_version_tag = re.sub(
-            r"[^a-zA-Z0-9._\-]+", "_", info.miui_or_hyperos_version or info.zip_path.stem
-        )
-        folder_name = f"{info.codename or 'xiaomi'}_{safe_version_tag}_fastboot"
+        folder_name = build_fastboot_rom_name(info)
         self._out_dir_input.setText(str(base_output_dir / folder_name))
 
         # Mặc định chọn toàn bộ phân vùng
