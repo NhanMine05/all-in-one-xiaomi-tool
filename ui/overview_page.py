@@ -539,6 +539,7 @@ class OverviewPage(QWidget):
         ]
         self._qk_row_titles: list[QLabel] = []
         self._qk_row_subs: list[QLabel] = []
+        self._qk_row_buttons: dict[str, QPushButton] = {}
 
         for page_key, icon_name, badge_style, _title_key, _sub_key, tag_text in self._quick_entries:
             row_button = QPushButton()
@@ -548,6 +549,7 @@ class OverviewPage(QWidget):
             row_button.clicked.connect(
                 lambda _checked=False, target=page_key: self.navigate_requested.emit(target)
             )
+            self._qk_row_buttons[page_key] = row_button
 
             row_layout = QHBoxLayout(row_button)
             row_layout.setContentsMargins(6, 4, 6, 4)
@@ -587,6 +589,11 @@ class OverviewPage(QWidget):
             card_layout.addWidget(row_button)
 
         return quick_card
+
+    def set_hidden_page_keys(self, hidden_keys: set[str] | frozenset[str]) -> None:
+        """Ẩn hoặc hiện các lối tắt nhanh ứng với các trang bị khóa theo trạng thái kích hoạt."""
+        for page_key, btn in self._qk_row_buttons.items():
+            btn.setVisible(page_key not in hidden_keys)
 
     def _build_guard_card(self) -> _ClickableBentoCard:
         guard_card = _ClickableBentoCard(clickable=False)

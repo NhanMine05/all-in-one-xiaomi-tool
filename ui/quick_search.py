@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import unicodedata
-from typing import TYPE_CHECKING, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, AbstractSet, List, Optional, Sequence, Tuple
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QPixmap, QResizeEvent, QShowEvent
@@ -64,6 +64,7 @@ def match_quick_search_pages(
     nav_defs: Sequence[Tuple[str, str]] = NAV_DEFS,
     page_titles: Sequence[str] = PAGE_TITLES,
     page_keywords: Sequence[str] = PAGE_SEARCH_KEYWORDS,
+    hidden_pages: Optional[AbstractSet[int]] = None,
 ) -> List[QuickSearchMatch]:
     """Chấm điểm và lọc các trang phù hợp theo tên tab, tiêu đề song ngữ VI/EN và từ khóa mở rộng."""
     translate = i18n.t
@@ -76,6 +77,8 @@ def match_quick_search_pages(
 
     scored: List[Tuple[int, int, QuickSearchMatch]] = []
     for idx, (icon_name, nav_key) in enumerate(nav_defs):
+        if hidden_pages and idx in hidden_pages:
+            continue
         title = translate(nav_key)
         subtitle = build_quick_search_subtitle(i18n, idx)
         keywords = page_keywords[idx]

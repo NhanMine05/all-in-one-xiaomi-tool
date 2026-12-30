@@ -504,6 +504,7 @@ def test_main_window_tab_switches_device_persistence_and_driver_banner_dismiss(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from core import config_store as cs_mod
+    from ui import main_window as mw_mod
     from ui.main_window import MainWindow
 
     # Isolate config.json to tmp_path & avoid spawning real background threads during test
@@ -513,6 +514,7 @@ def test_main_window_tab_switches_device_persistence_and_driver_banner_dismiss(
         orig_init(self, config_path=config_path or (tmp_path / "test_config.json"))
 
     monkeypatch.setattr(cs_mod.ConfigStore, "__init__", isolated_init)
+    monkeypatch.setattr(mw_mod, "is_owner_unlocked", lambda: True)
     monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
     win = MainWindow()
     try:
@@ -656,6 +658,7 @@ def test_quick_search_accent_insensitive_and_keyword_matching(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from core import config_store as cs_mod
+    from ui import main_window as mw_mod
     from ui.main_window import MainWindow, normalize_search_text
 
     assert normalize_search_text("Cài đặt") == "cai dat"
@@ -668,6 +671,7 @@ def test_quick_search_accent_insensitive_and_keyword_matching(
         orig_init(self, config_path=config_path or (tmp_path / "qs_match_config.json"))
 
     monkeypatch.setattr(cs_mod.ConfigStore, "__init__", isolated_init)
+    monkeypatch.setattr(mw_mod, "is_owner_unlocked", lambda: True)
     monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
     win = MainWindow()
     try:
@@ -730,6 +734,7 @@ def test_quick_search_live_dropdown_navigation_esc_and_theme(
     from PySide6.QtWidgets import QGraphicsDropShadowEffect
 
     from core import config_store as cs_mod
+    from ui import main_window as mw_mod
     from ui.main_window import MainWindow
     from ui.theme import DARK_TOKENS, LIGHT_TOKENS, TOKENS as T
 
@@ -739,6 +744,7 @@ def test_quick_search_live_dropdown_navigation_esc_and_theme(
         orig_init(self, config_path=config_path or (tmp_path / "qs_ui_config.json"))
 
     monkeypatch.setattr(cs_mod.ConfigStore, "__init__", isolated_init)
+    monkeypatch.setattr(mw_mod, "is_owner_unlocked", lambda: True)
     monkeypatch.setattr(MainWindow, "_run_driver_check", lambda self: None)
     win = MainWindow()
     try:

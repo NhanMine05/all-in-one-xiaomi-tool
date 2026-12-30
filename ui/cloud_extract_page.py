@@ -87,6 +87,8 @@ class CloudExtractPage(QWidget):
         self._selection_map: Dict[int, bool] = {}
         self._status_map: Dict[int, Tuple[str, str]] = {}
         self._last_extracted_paths: List[Path] = []
+        self._allow_vboot_handoff: bool = True
+        self._allow_abl_handoff: bool = True
         self._updating_table = False
 
         self._inspect_worker: Optional[CloudInspectWorker] = None
@@ -405,6 +407,22 @@ class CloudExtractPage(QWidget):
 
     def sync_from_device_store(self) -> None:
         pass
+
+    def set_hidden_page_keys(self, hidden_keys: set[str] | frozenset[str]) -> None:
+        """Ẩn các nút chuyển tiếp sang Vendor Boot / ABL Patcher khi các trang đó đang bị ẩn."""
+        self._allow_vboot_handoff = "vendor_boot" not in hidden_keys
+        self._allow_abl_handoff = "abl_patcher" not in hidden_keys
+        self._refresh_handoff_buttons()
+
+    def _refresh_handoff_buttons(self) -> None:
+        image_paths = [
+            path for path in self._last_extracted_paths if path.is_file() and path.suffix.lower() == ".img"
+        ]
+        vendor_boot_paths = [path for path in image_paths if path.name.lower() == "vendor_boot.img"]
+        abl_paths = [path for path in image_paths if path.name.lower() == "abl.img"]
+        self._send_quick_flash_btn.setVisible(len(image_paths) > 0)
+        self._send_vboot_btn.setVisible(self._allow_vboot_handoff and len(vendor_boot_paths) > 0)
+        self._send_abl_btn.setVisible(self._allow_abl_handoff and len(abl_paths) > 0)
 
     def _connected_codename(self) -> str:
         if self.device_store and self.device_store.device_info:
@@ -919,12 +937,7 @@ class CloudExtractPage(QWidget):
         self._log_console.append_log("OK", message)
 
         # Hiện nút chuyển tiếp 1 chạm khi có ảnh .img, vendor_boot.img hoặc abl.img vừa trích xuất xong
-        image_paths = [path for path in summary.extracted_paths if path.is_file() and path.suffix.lower() == ".img"]
-        vendor_boot_paths = [path for path in image_paths if path.name.lower() == "vendor_boot.img"]
-        abl_paths = [path for path in image_paths if path.name.lower() == "abl.img"]
-        self._send_quick_flash_btn.setVisible(len(image_paths) > 0)
-        self._send_vboot_btn.setVisible(len(vendor_boot_paths) > 0)
-        self._send_abl_btn.setVisible(len(abl_paths) > 0)
+        self._refresh_handoff_buttons()
 
     def _handoff_to_quick_flash(self) -> None:
         images = [path for path in self._last_extracted_paths if path.is_file() and path.suffix.lower() == ".img"]

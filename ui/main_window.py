@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from pathlib import Path
+from typing import Dict, FrozenSet, List, Optional
 
 from PySide6.QtCore import QPoint, QSize, QTimer, QUrl, Qt
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QResizeEvent, QShowEvent
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -31,6 +32,12 @@ from core.driver_manager import (
     DriverInstallStatus,
     DriverInstallWorker,
     discover_local_driver_packages,
+)
+from core.feature_gate import (
+    GATED_PAGE_KEYS,
+    activate_owner_key_file,
+    deactivate_owner_key,
+    is_owner_unlocked,
 )
 from core.i18n import I18nManager
 from core.models import APP_NAME, DeviceInfo, IS_WINDOWS, RebootTarget, ToolStatus
@@ -142,9 +149,11 @@ class MainWindow(QMainWindow):
         self._driver_check_worker: Optional[DriverCheckWorker] = None
         self._driver_install_worker: Optional[DriverInstallWorker] = None
         self._driver_banner_dismissed: bool = False
+        self._owner_unlocked: bool = is_owner_unlocked()
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
+        self.setAcceptDrops(True)
         self.resize(1360, 860)
         self.setMinimumSize(1120, 700)
 
@@ -162,6 +171,7 @@ class MainWindow(QMainWindow):
         self._wire_device_store()
         self.i18n.subscribe(self._on_language_switched)
         self._apply_sidebar_mode(self._sidebar_expanded, persist=False)
+        self._apply_feature_gate_visibility()
         self._retranslate_all()
         self._apply_theme_visuals()
         self._tools_page.refresh_statuses(probe_versions=False)
@@ -466,6 +476,7 @@ class MainWindow(QMainWindow):
         if hasattr(self._settings_page, "theme_changed"):
             self._settings_page.theme_changed.connect(self.set_theme_mode)
         self._settings_page.settings_saved.connect(self._on_settings_saved)
+        self._settings_page.owner_lock_requested.connect(self.deactivate_owner_unlock)
         return self._stack
 
     # ================= CHUYỂN ĐỔI THEME SÁNG / TỐI TRỰC TIẾP =================
@@ -568,6 +579,7 @@ class MainWindow(QMainWindow):
             nav_defs=self.NAV_DEFS,
             page_titles=self.PAGE_TITLES,
             page_keywords=self._PAGE_SEARCH_KEYWORDS,
+            hidden_pages=self.hidden_page_indices(),
         )
 
     def _position_search_popup(self) -> None:
@@ -663,6 +675,75 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_search_popup") and self._search_popup.is_open():
             QTimer.singleShot(0, self._reposition_search_popup_if_open)
 
+    # ================= CỔNG ẨN / MỞ KHÓA TÍNH NĂNG RIÊNG (SHA-256) =================
+    def hidden_page_keys(self) -> FrozenSet[str]:
+        return frozenset() if self._owner_unlocked else GATED_PAGE_KEYS
+
+    def hidden_page_indices(self) -> FrozenSet[int]:
+        if self._owner_unlocked:
+            return frozenset()
+        return frozenset(
+            self._PAGE_KEY_MAP[key] for key in GATED_PAGE_KEYS if key in self._PAGE_KEY_MAP
+        )
+
+    def _apply_feature_gate_visibility(self) -> None:
+        hidden_indices = self.hidden_page_indices()
+        hidden_keys = self.hidden_page_keys()
+        for idx, nav_btn in enumerate(self._nav_buttons):
+            nav_btn.setVisible(idx not in hidden_indices)
+        self._overview_page.set_hidden_page_keys(hidden_keys)
+        self._cloud_extract_page.set_hidden_page_keys(hidden_keys)
+        self._settings_page.set_owner_unlocked(self._owner_unlocked)
+        if self._active_page_idx in hidden_indices:
+            self.switch_page(self.PAGE_OVERVIEW)
+
+    def set_owner_unlocked(self, unlocked: bool) -> None:
+        self._owner_unlocked = bool(unlocked)
+        self._apply_feature_gate_visibility()
+        self._hide_search_popup()
+
+    def deactivate_owner_unlock(self) -> None:
+        deactivate_owner_key()
+        self.set_owner_unlocked(False)
+        QMessageBox.information(
+            self, APP_NAME, self.i18n.t("settings.owner_locked_msg")
+        )
+
+    @staticmethod
+    def _extract_dropped_key_file(event: QDragEnterEvent | QDropEvent) -> Optional[Path]:
+        mime = event.mimeData()
+        if not mime or not mime.hasUrls():
+            return None
+        urls = mime.urls()
+        if len(urls) != 1 or not urls[0].isLocalFile():
+            return None
+        candidate = Path(urls[0].toLocalFile())
+        if candidate.is_file() and candidate.suffix.lower() == ".key":
+            return candidate
+        return None
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if self._extract_dropped_key_file(event) is not None:
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        key_file = self._extract_dropped_key_file(event)
+        if key_file is None:
+            super().dropEvent(event)
+            return
+        event.acceptProposedAction()
+        if activate_owner_key_file(key_file):
+            self.set_owner_unlocked(True)
+            QMessageBox.information(
+                self, APP_NAME, self.i18n.t("settings.owner_unlocked_msg")
+            )
+        else:
+            QMessageBox.warning(
+                self, APP_NAME, self.i18n.t("settings.owner_invalid_key_msg")
+            )
+
     def _navigate_by_key(self, page_key: str) -> None:
         page_index = self._PAGE_KEY_MAP.get(page_key)
         if page_index is not None:
@@ -681,6 +762,8 @@ class MainWindow(QMainWindow):
         )
 
     def switch_page(self, index: int) -> None:
+        if index in self.hidden_page_indices():
+            index = self.PAGE_OVERVIEW
         if hasattr(self, "_search_popup") and self._search_popup.is_open():
             self._hide_search_popup()
         self._active_page_idx = index

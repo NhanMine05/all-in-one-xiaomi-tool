@@ -38,6 +38,7 @@ class SettingsPage(QWidget):
     language_changed = Signal(str)
     theme_changed = Signal(str)
     settings_saved = Signal()
+    owner_lock_requested = Signal()
 
     def __init__(
         self,
@@ -69,6 +70,7 @@ class SettingsPage(QWidget):
         content_layout.addWidget(self._build_general_panel())
         content_layout.addWidget(self._build_urls_panel())
         content_layout.addWidget(self._build_safety_panel())
+        content_layout.addWidget(self._build_owner_panel())
 
         version_label = QLabel(f"{APP_NAME} v{APP_VERSION} · Python / PySide6 Qt6")
         version_label.setProperty("role", "muted")
@@ -248,6 +250,37 @@ class SettingsPage(QWidget):
             self._safety_bullets.append(bullet_label)
         return safety_panel
 
+    def _build_owner_panel(self) -> QFrame:
+        """Khối tắt mở khóa tính năng riêng — ẩn hoàn toàn khi chưa có tệp khóa hợp lệ."""
+        self._owner_panel = QFrame()
+        self._owner_panel.setProperty("panel", True)
+        self._owner_panel.setVisible(False)
+        lay = QHBoxLayout(self._owner_panel)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(12)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(2)
+        self._owner_title_lbl = QLabel()
+        self._owner_title_lbl.setProperty("role", "sectionTitle")
+        self._owner_desc_lbl = QLabel()
+        self._owner_desc_lbl.setProperty("role", "secondary")
+        self._owner_desc_lbl.setWordWrap(True)
+        text_col.addWidget(self._owner_title_lbl)
+        text_col.addWidget(self._owner_desc_lbl)
+
+        self._owner_lock_btn = QPushButton()
+        self._owner_lock_btn.setProperty("variant", "danger")
+        self._owner_lock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._owner_lock_btn.clicked.connect(self.owner_lock_requested.emit)
+
+        lay.addLayout(text_col, 1)
+        lay.addWidget(self._owner_lock_btn)
+        return self._owner_panel
+
+    def set_owner_unlocked(self, unlocked: bool) -> None:
+        self._owner_panel.setVisible(bool(unlocked))
+
     def apply_theme(self) -> None:
         for bullet_label in self._safety_bullets:
             bullet_label.setStyleSheet(
@@ -295,6 +328,10 @@ class SettingsPage(QWidget):
         self._safety_bullets[0].setText(f"• {translate('settings.safety_p1')}")
         self._safety_bullets[1].setText(f"• {translate('settings.safety_p2')}")
         self._safety_bullets[2].setText(f"• {translate('settings.safety_p3')}")
+
+        self._owner_title_lbl.setText(translate("settings.owner_unlocked_title"))
+        self._owner_desc_lbl.setText(translate("settings.owner_unlocked_desc"))
+        self._owner_lock_btn.setText(translate("settings.owner_lock_btn"))
 
     def _on_theme_combo_changed(self) -> None:
         mode = self._theme_combo.currentData()
