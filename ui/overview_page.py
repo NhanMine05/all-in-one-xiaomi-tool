@@ -523,10 +523,11 @@ class OverviewPage(QWidget):
         header_row = QHBoxLayout()
         self._qk_title = QLabel()
         self._qk_title.setProperty("role", "cardTitle")
+        self._qk_all_target = "toolkit"
         self._qk_all_btn = QPushButton()
         self._qk_all_btn.setProperty("variant", "link")
         self._qk_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._qk_all_btn.clicked.connect(lambda: self.navigate_requested.emit("toolkit"))
+        self._qk_all_btn.clicked.connect(lambda: self.navigate_requested.emit(self._qk_all_target))
         header_row.addWidget(self._qk_title, 1)
         header_row.addWidget(self._qk_all_btn)
         card_layout.addLayout(header_row)
@@ -594,6 +595,7 @@ class OverviewPage(QWidget):
         """Ẩn hoặc hiện các lối tắt nhanh ứng với các trang bị khóa theo trạng thái kích hoạt."""
         for page_key, btn in self._qk_row_buttons.items():
             btn.setVisible(page_key not in hidden_keys)
+        self._qk_all_target = "tools" if "toolkit" in hidden_keys else "toolkit"
 
     def _build_guard_card(self) -> _ClickableBentoCard:
         guard_card = _ClickableBentoCard(clickable=False)

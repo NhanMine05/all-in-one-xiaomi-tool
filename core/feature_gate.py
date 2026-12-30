@@ -22,7 +22,7 @@ OWNER_KEY_MAX_BYTES = 4096
 OWNER_KEY_SHA256 = "e4e0cc85242f08fb75b009aa89b566f26f201f3bce5ca8dff361e28e299754a6"
 
 # Danh sách các trang bị ẩn mặc định với người dùng công khai khi chưa có tệp kích hoạt hợp lệ
-GATED_PAGE_KEYS: FrozenSet[str] = frozenset({"vendor_boot", "abl_patcher"})
+GATED_PAGE_KEYS: FrozenSet[str] = frozenset({"vendor_boot", "abl_patcher", "toolkit"})
 
 
 def _normalize_key_bytes(raw: bytes) -> bytes:

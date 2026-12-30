@@ -80,23 +80,24 @@ def test_main_window_hides_gated_pages_by_default_and_unlocks_on_key_drop(
 
     win = MainWindow()
     try:
-        # Mặc định bị ẩn: Vendor Boot No-AVB và Vá ABL / SuperFastboot
+        # Mặc định bị ẩn: Vendor Boot No-AVB, Vá ABL / SuperFastboot và K100 Pro / Max Tool
         assert win._owner_unlocked is False
         assert win._nav_buttons[win.PAGE_VENDOR_BOOT].isHidden() is True
         assert win._nav_buttons[win.PAGE_ABL_PATCHER].isHidden() is True
+        assert win._nav_buttons[win.PAGE_TOOLKIT].isHidden() is True
         assert win._overview_page._qk_row_buttons["vendor_boot"].isHidden() is True
+        assert win._overview_page._qk_all_target == "tools"
         assert win._settings_page._owner_panel.isHidden() is True
 
         # Tìm nhanh không lộ các trang bị ẩn
-        for hidden_query in ("vendor_boot", "noavb", "abl", "superfastboot", "efisp"):
+        for hidden_query in ("vendor_boot", "noavb", "abl", "superfastboot", "efisp", "k100", "unlock", "root"):
             assert win._match_quick_search(hidden_query) == []
-        assert len(win._match_quick_search("")) == len(win.NAV_DEFS) - 2
+        assert len(win._match_quick_search("")) == len(win.NAV_DEFS) - 3
 
         # Cố tình gọi switch_page sang trang bị ẩn sẽ quay về Tổng quan
-        win.switch_page(win.PAGE_ABL_PATCHER)
-        assert win._active_page_idx == win.PAGE_OVERVIEW
-        win.switch_page(win.PAGE_VENDOR_BOOT)
-        assert win._active_page_idx == win.PAGE_OVERVIEW
+        for gated_page in (win.PAGE_ABL_PATCHER, win.PAGE_VENDOR_BOOT, win.PAGE_TOOLKIT):
+            win.switch_page(gated_page)
+            assert win._active_page_idx == win.PAGE_OVERVIEW
 
         # Cloud Extractor cũng ẩn nút handoff sang Vendor Boot / ABL khi chưa mở khóa
         vboot_img = tmp_path / "vendor_boot.img"
@@ -143,21 +144,26 @@ def test_main_window_hides_gated_pages_by_default_and_unlocks_on_key_drop(
         assert win._owner_unlocked is True
         assert win._nav_buttons[win.PAGE_VENDOR_BOOT].isHidden() is False
         assert win._nav_buttons[win.PAGE_ABL_PATCHER].isHidden() is False
+        assert win._nav_buttons[win.PAGE_TOOLKIT].isHidden() is False
         assert win._overview_page._qk_row_buttons["vendor_boot"].isHidden() is False
+        assert win._overview_page._qk_all_target == "toolkit"
         assert win._settings_page._owner_panel.isHidden() is False
         assert win._cloud_extract_page._send_vboot_btn.isHidden() is False
         assert win._cloud_extract_page._send_abl_btn.isHidden() is False
         assert win.PAGE_ABL_PATCHER in [m.page_index for m in win._match_quick_search("abl")]
         assert win.PAGE_VENDOR_BOOT in [m.page_index for m in win._match_quick_search("vendor_boot")]
+        assert win.PAGE_TOOLKIT in [m.page_index for m in win._match_quick_search("k100")]
 
-        # Chuyển sang trang ABL rồi tắt mở khóa -> tự động quay về Tổng quan và ẩn lại ngay
-        win.switch_page(win.PAGE_ABL_PATCHER)
-        assert win._active_page_idx == win.PAGE_ABL_PATCHER
+        # Chuyển sang trang K100 rồi tắt mở khóa -> tự động quay về Tổng quan và ẩn lại ngay
+        win.switch_page(win.PAGE_TOOLKIT)
+        assert win._active_page_idx == win.PAGE_TOOLKIT
         win.deactivate_owner_unlock()
         assert win._owner_unlocked is False
         assert win._active_page_idx == win.PAGE_OVERVIEW
         assert win._nav_buttons[win.PAGE_ABL_PATCHER].isHidden() is True
         assert win._nav_buttons[win.PAGE_VENDOR_BOOT].isHidden() is True
+        assert win._nav_buttons[win.PAGE_TOOLKIT].isHidden() is True
+        assert win._overview_page._qk_all_target == "tools"
         assert not (app_root / feature_gate.OWNER_KEY_FILENAME).exists()
         assert mw_mod.is_owner_unlocked() is False
     finally:

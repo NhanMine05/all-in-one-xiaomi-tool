@@ -313,7 +313,7 @@
     "safety_p2": "Mọi script .bat được tạo đều nhúng bộ kiểm tra fastboot getvar product đối chiếu mã máy ngay dòng đầu tiên và tự động dừng nếu sai thiết bị.",
     "safety_p3": "Trình Flash trực tiếp kiểm tra bắt buộc 3 lớp: kết nối Fastboot, trạng thái mở khóa bootloader, khớp mã máy và yêu cầu xác nhận kép trước khi thực thi.",
     "owner_unlocked_title": "Chế độ tính năng mở rộng đang bật",
-    "owner_unlocked_desc": "Đang hiển thị các công cụ ẩn (Vendor Boot No-AVB và Vá ABL / SuperFastboot). Nhấn nút bên cạnh để xóa tệp kích hoạt và ẩn lại ngay.",
+    "owner_unlocked_desc": "Đang hiển thị các công cụ ẩn (Vendor Boot No-AVB, Vá ABL / SuperFastboot và K100 Pro / Max Tool). Nhấn nút bên cạnh để xóa tệp kích hoạt và ẩn lại ngay.",
     "owner_lock_btn": "Ẩn lại tính năng",
     "owner_unlocked_msg": "Đã xác thực tệp khóa và bật các tính năng nâng cao.",
     "owner_locked_msg": "Đã xóa tệp kích hoạt và ẩn lại các tính năng riêng.",

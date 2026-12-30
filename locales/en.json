@@ -313,7 +313,7 @@
     "safety_p2": "Every generated .bat script verifies fastboot getvar product against the ROM codename before flashing any partition and aborts on mismatch.",
     "safety_p3": "The Direct Flasher enforces automated pre-flight checks (Fastboot connected, unlocked bootloader, codename match) plus explicit double confirmation before flashing.",
     "owner_unlocked_title": "Extended Tools Active",
-    "owner_unlocked_desc": "Hidden tools (Vendor Boot No-AVB and ABL / SuperFastboot Patcher) are currently unlocked. Click to remove the local activation key and hide them again.",
+    "owner_unlocked_desc": "Hidden tools (Vendor Boot No-AVB, ABL / SuperFastboot Patcher, and K100 Pro / Max Tool) are currently unlocked. Click to remove the local activation key and hide them again.",
     "owner_lock_btn": "Hide Tools",
     "owner_unlocked_msg": "Activation key verified — extended tools are now visible.",
     "owner_locked_msg": "Activation key removed — private tools are hidden again.",
