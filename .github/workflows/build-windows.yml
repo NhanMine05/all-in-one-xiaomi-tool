@@ -181,8 +181,8 @@ jobs:
       - name: Publish GitHub Release on tag push
         uses: softprops/action-gh-release@v2
         with:
-          name: "v1.5.2 — Khôi phục icon MI, bỏ viền đen & đồng nhất màu Cobalt Blue"
-          body_path: RELEASE_NOTES_v1.5.2.md
+          name: "v2.0.0 — Đổi tên sang All In One Xiaomi Tool (AIO Xiaomi Tool)"
+          body_path: RELEASE_NOTES_v2.0.0.md
           files: |
             release-assets/AIOXiaomiTool.exe
             release-assets/AIOXiaomiTool-linux-x64.tar.gz

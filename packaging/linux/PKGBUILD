@@ -2,7 +2,7 @@
 # Native CachyOS / Arch Linux PKGBUILD (uses system Python 3 + Qt6 PySide6 for minimal footprint)
 
 pkgname=xiaomi-recovery-to-fastboot-studio
-pkgver=1.5.2
+pkgver=2.0.0
 pkgrel=1
 pkgdesc="All In One Xiaomi Tool (AIO Xiaomi Tool) — Recovery-to-Fastboot ROM converter, Direct Flasher, ADB Debloater, Scrcpy & Vendor Boot No-AVB"
 arch=('x86_64')

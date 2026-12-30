@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 
 APP_NAME = "All In One Xiaomi Tool"
 APP_SHORT_NAME = "AIO Xiaomi Tool"
-APP_VERSION = "1.5.2"
+APP_VERSION = "2.0.0"
 
 IS_WINDOWS = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
